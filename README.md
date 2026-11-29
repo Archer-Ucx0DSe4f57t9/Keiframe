@@ -16,6 +16,7 @@ KeiFrame 是一个面向《星际争霸 II》合作模式的 Windows 桌面辅�
 - 提供自定义倒计时、地图笔记、泽拉图神器提醒和补给提醒。
 - 中文白字人口识别使用 V3 字形质心模型，支持原生客户端区 1920×1080、2560×1440 和 3840×2160。英文人口识别使用模板匹配。
 - 对“净网行动”按游戏语言选择中文 frozen OCR 或英文 legacy OCR；中文根据 SC2 客户端宽度自动选择 1920、2560 或 3840 Runtime。
+- 中文“死亡摇篮”在局内超过 1:00 后识别目标倒计时的 7～9 分钟加时，提前 30 个游戏秒提醒偷车波次。提前进入下一阶段时，撤销上一阶段剩余提醒。英文使用常规数据库时间线。
 - 对部分存在分支的地图使用小地图红点检测自动选择版本，用户可手动覆盖。
 - 提供设置窗口、全局快捷键、系统托盘和可锁定的置顶窗口。
 
@@ -61,10 +62,11 @@ Keiframe/
 ├── resources/
 │   ├── db/                             # 地图、突变和敌方组成数据库
 │   ├── templates/                      # 图像识别模板
-│   │   └── malwarfare/                 # 净网专属 Runtime 与中英文 legacy 模板
+│   │   └── malwarfare/                 # 净网中文 Runtime 与英文 legacy 模板
 │   ├── memo/                           # 地图笔记图片
 │   ├── icons/ fonts/ sounds/           # UI 与提醒资源
 │   └── enemy_comps/ troops/            # 敌方组成和兵种数据
+├── archived/                           # 停用的净网中文 OCR 代码与资源，不进入发布包
 ├── tests/                              # 单元测试、调试脚本与截图样本
 ├── config/malwarfare_zh.json           # 净网行动 canonical ROI 与 UI profile
 ├── python/                             # Windows 嵌入式 Python 运行时
@@ -85,7 +87,7 @@ Keiframe/
 - `resources/templates/white_supply/supply_zh_v3.npz` 随主程序发布。旧中文模板保存在 `archived/resources/templates/white_supply/cn/`，可供开发对照。
 - `resources/templates/malwarfare/runtime_1920_2560/` 与 `config/malwarfare_zh.json`：中文“净网行动” 1920/2560 版本化推理资源。
 - `resources/templates/malwarfare/runtime_3840/`：原生 3840×2160 frozen Runtime Bundle，Time 使用独立验证通过的 Candidate-v5（Normal-only Centroid NCC + v5 Presence）；包含 manifest、模型哈希和纯推理资源，不依赖开发仓库的 analysis、recordings、Candidate、Shadow 或 GT。
-- `resources/templates/malwarfare/en_*` 与 `zh_*`：旧模板 OCR 资源，继续供英文 legacy Handler 等兼容路径使用。
+- `resources/templates/malwarfare/en_*`：英文 legacy Handler 仍使用的旧模板。停用的中文模板、预处理参数及 3840 Time Candidate-v4 源码和模型见 [`archived/`](archived/README.md)，不随主程序发布。
 - 中文 Runtime 依据截图同时记录的客户端区宽度按最近距离选择 1920/2560/3840，等距时选较小宽度；`enable_malwarfare_3840_runtime` 仅保留为旧设置兼容字段，不再阻止自动选择 3840。
 - `settings.json`：用户本地覆盖配置，不应提交。
 
@@ -97,7 +99,11 @@ Keiframe/
 
 ```powershell
 python -m compileall -q src
-python -m unittest tests.test_malwarfare_map_handler tests.test_malwarfare_runtime_3840 tests.test_malwarfare_3840_integration tests.test_cradle_of_death_phase_detector tests.test_cradle_of_death_wave_manager
+python -m unittest discover -s tests -p "test_malwarfare_map_handler.py"
+python -m unittest discover -s tests -p "test_malwarfare_runtime_3840.py"
+python -m unittest discover -s tests -p "test_malwarfare_3840_integration.py"
+python -m unittest discover -s tests -p "test_cradle_of_death_*.py"
+python -m unittest tools.cod_countdown.test_reader
 git diff --check
 ```
 
@@ -130,7 +136,7 @@ git diff --check
 - 依赖 Windows、SC2 窗口和固定屏幕区域；不同分辨率、语言、UI 缩放或游戏更新可能降低识别率。
 - 敌方组成识别依赖独立 PP-OCRv5 addon；真实游戏中的 tooltip、识别中/失败状态替换、覆盖层位置、5 秒隐藏和 DPI 组合仍需手工验收。
 - `resources/` 是运行时必需内容，源码运行和发布目录都必须保持其结构。
-- “死亡摇篮”倒计时、阶段和偷车波次组件已存在并有核心单元测试，但当前尚未接入主窗口的地图选择与生命周期流程。
+- 死亡摇篮中文倒计时支持 1920×1080、2560×1440、2558×1440 和 3840×2160。红底或面板不可见时读数未知，中途启用可能错过已发生的加时。
 - 3840 frozen Bundle 的正式模型范围仍只有中文 `Normal` UI profile。KeiFrame 的非冻结适配层复用 2560 的六组 UI 纵向偏移，在 1920×1080 Canonical 帧上保持原 ROI 尺寸调用同一套纯推理；HSV 只筛选候选，必须由 Count Presence 唯一确认，颜色或 Profile 歧义时不发布 Count，而 Time/Paused 仍保留逐 Profile 诊断。`Normal` 已做冻结结果一致性验证；`Replay` 及其余 Profile 仅属于兼容性实验范围，真实游戏、窗口模式、DPI 与 UI 比例组合仍需手工验收。
 - 1920 Count 的 c0–c4 分类已完成跨录像验证，但其 Presence 阈值沿用 2560 冻结阈值；原开发数据缺少人工 Empty 负样本，因此不能把 Presence 的 Precision/FPR 当作已验证指标。错误 Profile/颜色出现多候选时 Handler 保持未知而不猜测。
 - README 只描述当前源码行为；普通用户操作流程以发行版使用说明为准。

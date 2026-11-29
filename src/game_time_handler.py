@@ -2,6 +2,8 @@
 import time
 import traceback
 
+from src.map_handlers.map_loader import update_cradle_of_death
+
 
 MALWARFARE_EVENT_DIAGNOSTIC_INTERVAL_SECONDS = 10.0
 
@@ -183,6 +185,9 @@ def update_game_time(window):
         else:
             window.logger.debug('未获取到有效的游戏时间数据')
             window.time_label.setText("00:00")
+
+        # DB alerts occupy the top rows. Refresh the wave after their IDs are known.
+        update_cradle_of_death(window)
 
     except Exception as e:
         window.logger.error(f'获取游戏时间失败: {str(e)}\n{traceback.format_exc()}')

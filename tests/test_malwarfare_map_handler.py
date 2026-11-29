@@ -149,6 +149,24 @@ class MalwarfareMapHandlerTest(unittest.TestCase):
             with self.subTest(color=color):
                 self.assertTrue(processor.templates[color])
 
+    def test_retired_chinese_recognition_files_are_only_in_archive(self):
+        template_root = Path("resources/templates/malwarfare")
+        retired_paths = (
+            template_root / "zh_blue",
+            template_root / "zh_green",
+            template_root / "zh_orange",
+            template_root / "zh_yellow",
+            template_root / "runtime_3840/time/model.npz",
+            Path("src/map_handlers/malwarfare/runtime/time_3840.py"),
+        )
+        for relative_path in retired_paths:
+            with self.subTest(path=relative_path):
+                self.assertFalse((PROJECT_ROOT / relative_path).exists())
+                self.assertTrue((PROJECT_ROOT / "archived" / relative_path).exists())
+
+        with self.assertRaisesRegex(ValueError, "仅支持英文"):
+            LegacyOcrProcessor(lang="zh")
+
     def test_old_code_and_resource_roots_are_absent(self):
         old_paths = (
             PROJECT_ROOT / "src" / "malwarfare",

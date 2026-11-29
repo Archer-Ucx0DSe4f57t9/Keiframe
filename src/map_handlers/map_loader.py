@@ -1,3 +1,4 @@
+from importlib import import_module
 import os
 import traceback
 from PyQt5.QtWidgets import QTableWidgetItem, QPushButton
@@ -18,6 +19,46 @@ from src.ui.main_window_layout import (
     apply_standard_map_table_columns,
 )
 from src import config, game_state_service
+
+
+def stop_cradle_of_death(window):
+    handler = getattr(window, "cradle_handler", None)
+    if handler is None:
+        return
+    state = window.game_state
+    with state.screenshot_lock:
+        if state.cradle_capture is handler:
+            state.cradle_capture = None
+    window.cradle_handler = None
+    handler.shutdown()
+
+
+def update_cradle_of_death(window):
+    if getattr(window, "_cradle_tracking_closed", False):
+        return
+    state = window.game_state
+    active = (
+        getattr(state, "current_selected_map", None) == "死亡摇篮"
+        and config.current_game_language == "zh"
+        and state.is_in_game and not state.app_closing
+        and state.game_time is not None and state.game_time > 60
+    )
+    handler = getattr(window, "cradle_handler", None)
+    if handler is not None and (
+        not active or state.current_game_id != handler.game_id or state.cradle_capture is not handler
+    ):
+        stop_cradle_of_death(window)
+        handler = None
+    if not active:
+        return
+    if handler is None:
+        module = import_module("src.map_handlers.Cradle of Death")
+        handler = module.CradleOfDeathMapHandler(state.current_game_id, window.toast_manager, window.logger)
+        handler.start()
+        window.cradle_handler = handler
+        with state.screenshot_lock:
+            state.cradle_capture = handler
+    handler.update(int(state.game_time), state.enemy_race)
 
 
 def create_malwarfare_handler(game_state):
@@ -92,7 +133,13 @@ def handle_map_selection(window, map_name):
     """处理地图选择变化事件 (原 TimerWindow.on_map_selected)"""
     # 检查是否是由用户手动选择触发的
     if hasattr(window, 'toast_manager') and window.toast_manager:
-        window.toast_manager.clear_all_alerts()
+        if map_name == "死亡摇篮" and getattr(window, "cradle_handler", None) is not None:
+            # Race recognition reloads the same DB table. Keep active wave warning/sound state.
+            for alert_id in tuple(window.toast_manager.map_alerts):
+                if not alert_id.startswith("cradle_of_death_phase_"):
+                    window.toast_manager.remove_alert(alert_id)
+        else:
+            window.toast_manager.clear_all_alerts()
         
         # 添加日志记录，帮助调试地图选择来源
         is_auto_map_variant_switching = getattr(window, "auto_map_variant_switching", False)
@@ -116,6 +163,8 @@ def handle_map_selection(window, map_name):
         window.malwarfare_handler is not None,
     )
     game_state_service.state.current_selected_map = map_name
+    if map_name != '死亡摇篮':
+        stop_cradle_of_death(window)
     
     # 在地嗪图识别到神族时，自动切换到神族模式
     if map_name == '机会渺茫-人虫' and window.game_state.enemy_race == 'Protoss':

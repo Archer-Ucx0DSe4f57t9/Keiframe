@@ -51,6 +51,7 @@ class GlobalState:
         
         # 截图相关信息
         self.latest_screenshot = None  # 存储BGR格式的numpy数组
+        self.cradle_capture = None  # Active native-panel consumer, exchanged under screenshot_lock.
         self.latest_supply_crop: NativeSupplyCrop | None = None
         # 净网 Runtime 诊断所需的原生 3840x2160 帧。
         self.latest_malwarfare_native_screenshot = None
@@ -128,8 +129,9 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
 
         # 如果游戏ID发生变化，说明是新游戏
         if new_game_id != state.current_game_id:
-            state.current_game_id = new_game_id
             with state.screenshot_lock:
+                state.current_game_id = new_game_id
+                state.cradle_capture = None
                 state.latest_supply_crop = None
             logger.debug(
                 "[MapDiag] /game/ 玩家解析成功: count=%d, players=%s",
@@ -221,6 +223,7 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
     # 从游戏内切换到非游戏内时，如果本局触发过 message_presenter，则重置一次
     if previous_is_in_game is True and new_is_in_game is False:
         with state.screenshot_lock:
+            state.cradle_capture = None
             state.latest_supply_crop = None
         if state.message_presenter_triggered:
             logger.info('检测到离开游戏，且本局触发过消息播报，执行 reset_game_info')
@@ -278,13 +281,21 @@ def _capture_game_screen(sct):
         monitor = {"top": y, "left": x, "width": w, "height": h}
         
         # 1. 截图 (mss.grab 返回 MSS.Image)
+        with state.screenshot_lock:
+            cradle_capture = state.cradle_capture
         sct_img = sct.grab(monitor)
+        captured_at = time.perf_counter()
+        game_time = state.game_time
         
         # 2. 转换为 numpy 数组 (dtype=uint8 确保兼容性)
         img_array = np.array(sct_img, dtype=np.uint8)
         
         # 3. 颜色空间转换 BGRA -> BGR
         game_screen_bgr = cv2.cvtColor(img_array, cv2.COLOR_BGRA2BGR)
+        if (cradle_capture is not None and state.current_selected_map == "死亡摇篮"
+                and config.current_game_language == "zh" and state.is_in_game and not state.app_closing
+                and game_time is not None and game_time > 60 and state.current_game_id == cradle_capture.game_id):
+            cradle_capture.capture(game_screen_bgr, captured_at, int(game_time))
         native_frame_shape = tuple(game_screen_bgr.shape)
         supply_crop = NativeSupplyCrop.from_frame(game_screen_bgr)
         

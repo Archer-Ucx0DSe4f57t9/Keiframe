@@ -58,3 +58,5 @@ settings.json
 /debug
 !/tests/
 !/tests/test_white_supply_recognizer.py
+
+!/tests/test_cradle_of_death_*.py

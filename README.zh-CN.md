@@ -112,8 +112,7 @@ Keiframe/
 │   │   └── db_backups/               # 数据库备份文件
 │   ├── enemy_comps/                  # 敌方组成 CSV 文件
 │   ├── templates/                    # 识别模板
-│   │   ├── en_blue/ en_green/ en_orange/ en_yellow/
-│   │   ├── zh_blue/ zh_green/ zh_orange/ zh_yellow/
+│   │   ├── malwarfare/               # 净网中文 Runtime 与英文旧模板
 │   │   ├── races/                    # 种族图标模板
 │   │   └── mutators/                 # 突变图标模板
 │   ├── icons/                        # 应用程序图标
@@ -121,6 +120,7 @@ Keiframe/
 │   ├── sounds/                       # 警报声音文件
 │   ├── memo/                         # 地图备注图像
 │   └── troops/                       # 部队图标资源
+├── archived/                         # 停用的净网中文识别代码与资源
 ├── python/                           # 嵌入式 Python 环境
 ├── requirements.txt                  # Python 依赖项
 └── build-keiframe.bat                # Windows 构建脚本

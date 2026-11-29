@@ -9,7 +9,9 @@ from src.utils.fileutil import get_resources_dir
 from src.utils.logging_util import get_logger
 
 class MalwarfareOcrProcessor:
-    def __init__(self, lang='zh'):
+    def __init__(self, lang='en'):
+        if lang != 'en':
+            raise ValueError(f"净网行动旧模板 OCR 仅支持英文: {lang!r}")
         self.lang = lang
         self.scale_factor = 4.0
         self.templates = {} 

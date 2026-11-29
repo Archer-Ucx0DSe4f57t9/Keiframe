@@ -1,7 +1,5 @@
 from dataclasses import asdict, dataclass
 
-from src import config
-
 
 @dataclass
 class CradleOfDeathWaveState:
@@ -22,10 +20,17 @@ class CradleOfDeathWaveManager:
     STATUS_COMPLETED = "completed"
     STATUS_CANCELLED_BY_NEXT_PHASE = "cancelled_by_next_phase"
 
+    ALERT_LEAD_SECONDS = 30
+    ATTENTION_UNITS = {
+        "Protoss": {"t3": "航母"},
+        "Terran": {"t2": "凤凰", "t3": "雷神"},
+        "Zerg": {"t2": "辊机", "t3": "雷兽"},
+    }
+
     PHASE_WAVES = {
-        1: ((180, "t1s1"), (300, "t1s1")),
-        2: ((105, "t1s2"), (165, "t2s2"), (280, "t2s2")),
-        3: ((135, "t3s2"), (195, "t3s2"), (250, "t3s3")),
+        1: ((180, "t1"), (300, "t1")),
+        2: ((105, "t1"), (165, "t2"), (280, "t2")),
+        3: ((135, "t3"), (195, "t3"), (250, "t3")),
     }
 
     def __init__(self, toast_manager, logger=None):
@@ -68,7 +73,7 @@ class CradleOfDeathWaveManager:
                 )
             )
 
-    def update(self, current_game_seconds, is_in_game):
+    def update(self, current_game_seconds, is_in_game, enemy_race=None):
         current_game_second = int(current_game_seconds)
         if current_game_second == self._last_processed_game_second:
             return
@@ -85,13 +90,14 @@ class CradleOfDeathWaveManager:
                 wave.status = self.STATUS_COMPLETED
                 continue
 
-            if time_diff <= self._alert_lead_seconds():
+            if time_diff <= self.ALERT_LEAD_SECONDS:
                 wave.status = self.STATUS_ALERTING
                 self.toast_manager.show_map_countdown_alert(
                     wave.alert_id,
                     time_diff,
-                    self._build_message(time_diff, wave.army_strength),
+                    self._build_message(time_diff, wave, enemy_race),
                     is_in_game,
+                    "Default.mp3",
                 )
 
     def reset(self):
@@ -127,11 +133,11 @@ class CradleOfDeathWaveManager:
     def _build_alert_id(self, phase, wave_index):
         return f"cradle_of_death_phase_{phase}_wave_{wave_index}"
 
-    def _build_message(self, time_diff, army_strength):
-        return f"{time_diff:0>2}秒后  {self.EVENT_NAME}    {army_strength}"
-
-    def _alert_lead_seconds(self):
-        return int(config.MAP_ALERT_SECONDS)
+    def _build_message(self, time_diff, wave, enemy_race):
+        minutes, seconds = divmod(wave.target_game_second, 60)
+        message = f"{time_diff:02d}秒后  {minutes:02d}:{seconds:02d}\t{self.EVENT_NAME}\t{wave.army_strength}"
+        unit = self.ATTENTION_UNITS.get(enemy_race, {}).get(wave.army_strength)
+        return f"{message} 注意单位: {unit}" if unit else message
 
     def _log_debug(self, message):
         if self.logger and hasattr(self.logger, "debug"):

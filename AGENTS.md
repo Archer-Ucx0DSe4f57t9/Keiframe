@@ -78,7 +78,7 @@ python -m src.main
 - 新地图逻辑优先放在 `map_handlers/`，图像识别放在 `game_readers/`，提醒编排放在 `event_managers_and_notifiers/`，渲染放在 `presentation_modules/`。
 - `src/qt_gui.py` 只保留 Qt 信号协调、兼容入口和窗口交互；运行时装配放在 `src/app_runtime.py`，两处都避免继续累积地图专属算法。
 - 识别器不要读写表格、Toast 或数据库；状态机不要自行截屏；展示组件不要决定业务触发条件。
-- `CradleOfDeathMapHandler`、阶段检测器和波次管理器当前尚未接入主流程。若完成接入，必须同时处理地图切换、新局重置和安全退出，并补充集成验证。
+- 死亡摇篮生产代码集中在 `src/map_handlers/Cradle of Death/`。调整时覆盖中文游戏语言门控、原生裁片、阶段取消、地图切换、重置和两条退出清理路径。
 - `src/map_handlers/map_processor.py` 当前没有进入主装配路径。修改前先确认它是待用组件还是历史代码，不要默认把它当作当前数据源。
 
 ### 配置与持久化
@@ -119,7 +119,7 @@ git diff --check
 当前可稳定自动运行的核心单元测试：
 
 ```powershell
-python -m unittest tests.test_cradle_of_death_phase_detector tests.test_cradle_of_death_wave_manager
+python -m unittest discover -s tests -p "test_cradle_of_death_*.py"
 ```
 
 不要默认运行无筛选的 `unittest discover` 或 `pytest tests`。多个 `test_*.py` 实际是截图工具、实时 API/窗口实验或需要本地图像的人工脚本。

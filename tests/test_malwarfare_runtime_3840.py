@@ -178,7 +178,7 @@ class Runtime3840Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             copied = Path(temporary) / "resources" / "templates" / "malwarfare" / "runtime_3840"
             shutil.copytree(RESOURCE_ROOT, copied)
-            model = copied / "time" / "model.npz"
+            model = copied / "time" / "model_v5.npz"
             model.write_bytes(model.read_bytes() + b"tamper")
             with self.assertRaisesRegex(ValueError, "resource SHA-256 mismatch"):
                 verify_runtime_bundle_3840(copied)

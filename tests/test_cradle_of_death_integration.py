@@ -1,0 +1,215 @@
+import logging
+import threading
+import unittest
+from importlib import import_module
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+from PyQt5.QtWidgets import QApplication, QTableWidget
+
+from src import config, game_state_service
+from src.app_runtime import AppRuntime
+from src.game_time_handler import update_game_time
+from src.map_handlers import map_loader
+from src.presentation_modules import toast_manager
+
+package = "src.map_handlers.Cradle of Death"
+handler_type = import_module(package).CradleOfDeathMapHandler
+reader_type = import_module(package + ".reader").CountdownReader
+geometry = import_module(package + ".geometry")
+
+
+class CradleIntegrationTest(unittest.TestCase):
+    def test_native_crop_matches_full_frame(self):
+        with np.load(Path(__file__).resolve().parents[1] / "tools/cod_countdown/test_panels.npz") as samples:
+            for (width, height), nominal in geometry.SIZES.items():
+                reader = reader_type()
+                frame = np.zeros((height, width, 3), np.uint8)
+                x, y, w, h = geometry.panel_box(width, height)
+                frame[y:y+h, x:x+w] = samples[f"normal_{nominal}"]
+                item = geometry.native_panel(frame)
+                self.assertIsNone(reader.update_panel(item, 100))
+                self.assertEqual(reader.update_panel(item, 112), reader.read_frame(frame))
+                self.assertEqual(reader.read_frame(frame), 1799)
+
+    def test_map_language_game_time_and_game_generation(self):
+        state = SimpleNamespace(current_selected_map="死亡摇篮", is_in_game=True, app_closing=False,
+                                current_game_id=1, game_time=60, screenshot_lock=threading.Lock(),
+                                cradle_capture=None, enemy_race="Terran")
+        window = SimpleNamespace(game_state=state, logger=logging.getLogger(__name__),
+                                 toast_manager=Mock(), cradle_handler=None)
+        self.addCleanup(map_loader.stop_cradle_of_death, window)
+        with patch.object(config, "current_game_language", "en"):
+            state.game_time = 61
+            map_loader.update_cradle_of_death(window)
+            self.assertIsNone(state.cradle_capture)
+        with patch.object(config, "current_game_language", "zh"):
+            state.game_time = 60
+            map_loader.update_cradle_of_death(window)
+            self.assertIsNone(state.cradle_capture)
+            state.game_time = 61
+            map_loader.update_cradle_of_death(window)
+            first = window.cradle_handler
+            map_loader.update_cradle_of_death(window)
+            self.assertIs(first, state.cradle_capture)
+            state.current_game_id = 2
+            map_loader.update_cradle_of_death(window)
+            self.assertIsNot(first, window.cradle_handler)
+            config.current_game_language = "en"
+            map_loader.update_cradle_of_death(window)
+            self.assertIsNone(window.cradle_handler)
+            config.current_game_language = "zh"
+            map_loader.update_cradle_of_death(window)
+            state.current_selected_map = "净网行动"
+            map_loader.update_cradle_of_death(window)
+            self.assertIsNone(state.cradle_capture)
+
+    def test_worker_delivers_confirmed_phase_to_main_thread(self):
+        from queue import Queue
+        ack = Queue()
+        readings = iter([300, 779, 778, 777, None])
+
+        class Reader:
+            def update_panel(self, item, timestamp):
+                ack.put(timestamp)
+                return next(readings)
+
+        toast = Mock()
+        handler = handler_type(1, toast, logging.getLogger(__name__), Reader)
+        self.addCleanup(handler.shutdown)
+        handler.start()
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        for second in range(100, 105):
+            handler.capture(frame, second, second)
+            self.assertEqual(ack.get(timeout=3), second)
+        handler.update(251, "Zerg")
+        self.assertEqual(toast.show_map_countdown_alert.call_args.args[1:],
+                         (30, "30秒后  04:41\t偷车波次\tt1", True, "Default.mp3"))
+
+
+class CradleRuntimeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication(["cradle-test", "-platform", "offscreen"])
+
+    def setUp(self):
+        state = game_state_service.GlobalState()
+        state.is_in_game = True
+        state.current_game_id = 1
+        state.game_time = 180
+        state.enemy_race = "Terran"
+        self.window = SimpleNamespace(
+            game_state=state, logger=Mock(), time_label=Mock(), countdown_label=Mock(),
+            table_area=QTableWidget(), combo_box=Mock(), map_version_group=Mock(),
+            maps_db=None, malwarfare_handler=None, manual_map_selection=True,
+            _last_dispatch_game_second=None,
+        )
+        self.window.toast_manager = toast_manager.ToastManager(self.window)
+        db_rows = [{"time": {"label": "06:00"}, "event": "固定波次", "army": "t1",
+                    "sound": "", "hero": ""}]
+        for setting in (
+            patch.object(game_state_service, "state", state),
+            patch.object(config, "current_game_language", "zh"),
+            patch.object(config, "MAP_ALERT_SECONDS", 30),
+            patch.object(config, "MAP_ALERT_WARNING_THRESHOLD_SECONDS", 10),
+            patch.object(map_loader, "load_map_by_name", return_value=db_rows),
+            patch.object(toast_manager, "get_sc2_window_geometry", return_value=(0, 0, 1920, 1080)),
+            patch.object(toast_manager, "MessagePresenter", side_effect=lambda **kw: Mock()),
+        ):
+            setting.start()
+            self.addCleanup(setting.stop)
+        self.addCleanup(self.window.toast_manager.shutdown)
+        self.addCleanup(map_loader.stop_cradle_of_death, self.window)
+        map_loader.handle_map_selection(self.window, "死亡摇篮")
+        update_game_time(self.window)
+        self.window.cradle_handler.waves.on_phase_started(1, 180)
+
+    def test_simultaneous_db_and_wave_toasts_then_map_reload(self):
+        window = self.window
+        manager = window.toast_manager
+        window.game_state.game_time = 330
+        update_game_time(window)
+        wave_id = "cradle_of_death_phase_1_wave_1"
+        db_toast = manager.map_alerts["map_event_0"]
+        wave_toast = manager.map_alerts[wave_id]
+        self.assertIn("固定波次", db_toast.update_message.call_args.args[0])
+        self.assertIn("偷车波次", wave_toast.update_message.call_args.args[0])
+        self.assertEqual(wave_toast.update_message.call_args.kwargs["y"],
+                         db_toast.update_message.call_args.kwargs["y"] + config.TOAST_LINE_HEIGHT)
+        window.game_state.game_time = 350
+        update_game_time(window)
+        handler = window.cradle_handler
+        map_loader.handle_map_selection(window, "死亡摇篮")
+        window.game_state.game_time = 351
+        update_game_time(window)
+        self.assertIs(window.cradle_handler, handler)
+        self.assertIs(manager.map_alerts[wave_id], wave_toast)
+        sounds = [call.kwargs["sound_filename"] for call in wave_toast.update_message.call_args_list]
+        self.assertEqual(sounds, [None, "Default.mp3", None])
+        window.logger.error.assert_not_called()
+
+    def test_missing_model_still_dispatches_db_events(self):
+        window = self.window
+        map_loader.stop_cradle_of_death(window)
+        window.game_state.game_time = 330
+        with patch.object(import_module(package + ".reader"), "get_resources_dir", return_value=None):
+            update_game_time(window)
+            handler = window.cradle_handler
+            handler._thread.join(timeout=3)
+        self.assertFalse(handler._thread.is_alive())
+        window.logger.exception.assert_called_once()
+        self.assertEqual(set(window.toast_manager.map_alerts), {"map_event_0"})
+        window.game_state.game_time += 1
+        update_game_time(window)
+        self.assertIs(handler, window.cradle_handler)
+        self.assertIn("29秒后", window.toast_manager.map_alerts["map_event_0"].update_message.call_args.args[0])
+
+    def test_capture_delivers_native_pixels_only_for_active_chinese_session(self):
+        state = self.window.game_state
+        frame = np.zeros((1440, 2558, 4), np.uint8)
+        sct = Mock()
+        sct.grab.return_value = frame
+        with patch.object(game_state_service, "is_game_active", return_value=True), \
+                patch.object(game_state_service, "get_sc2_window_geometry", return_value=(0, 0, 2558, 1440)), \
+                patch.object(state.cradle_capture, "capture") as capture:
+            game_state_service._capture_game_screen(sct)
+            image, _, second = capture.call_args.args
+            self.assertEqual(image.shape, (1440, 2558, 3))
+            self.assertEqual(second, state.game_time)
+            self.assertEqual(state.latest_screenshot.shape[1], 1920)
+            with patch.object(config, "current_game_language", "en"):
+                game_state_service._capture_game_screen(sct)
+            state.is_in_game = False
+            update_game_time(self.window)
+            self.assertIsNone(state.cradle_capture)
+            capture.assert_called_once()
+
+    def check_cleanup(self, method):
+        window = self.window
+        window.game_state.game_time = 350
+        update_game_time(window)
+        handler = window.cradle_handler
+        self.assertTrue(handler._thread.is_alive())
+        runtime = AppRuntime(window)
+        with patch("src.app_runtime.config_hotkeys.unhook_global_hotkeys"), patch("src.app_runtime.QApplication"):
+            getattr(runtime, method)()
+            getattr(runtime, method)()
+        self.assertFalse(handler._thread.is_alive())
+        self.assertIsNone(window.cradle_handler)
+        self.assertIsNone(window.game_state.cradle_capture)
+        self.assertFalse(window.toast_manager.map_alerts)
+        window.logger.error.assert_not_called()
+        if method != "reset_game_info":
+            update_game_time(window)
+            self.assertIsNone(window.cradle_handler)
+
+    def test_reset_game_info(self):
+        self.check_cleanup("reset_game_info")
+
+    def test_safe_exit(self):
+        self.check_cleanup("safe_exit")
+
+    def test_window_close(self):
+        self.check_cleanup("cleanup_on_close")

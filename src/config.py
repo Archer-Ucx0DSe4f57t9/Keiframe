@@ -276,38 +276,6 @@ MALWARFARE_REPLAY_OFFSET = 49
 
 # OCR用参数
 OCR_CONFIG = {
-    'zh': {
-        # 黄色中文 (HSV方案 - 宽范围)
-        'yellow': {
-            'method': 'hsv',
-            'h_min': 21, 'h_max': 35,
-            's_min': 50, 'v_min': 50,
-            'thresh': 110,
-            'morph_op': None  # HSV模式下通常不需要闭运算，如有需要可设为 (cv2.MORPH_CLOSE, 1)
-        },
-        # 绿色中文 (G-R 方案 - 降阈值防断笔)
-        'green': {
-            'method': 'green_minus_red',
-            'tophat': 3,
-            'thresh': 30,
-            'morph_op': (cv2.MORPH_ERODE, 2), # (操作类型, 次数)
-            'normalize': True
-        },
-        # 蓝色中文 (蓝通道 - 强去纹理)
-        'blue': {
-            'method': 'blue_channel',
-            'tophat': 4,
-            'thresh': 29,
-            'morph_op': (cv2.MORPH_ERODE, 2)
-        },
-        # 橙色中文 (通用 R-B)
-        'orange': {
-            'method': 'red_minus_blue',
-            'tophat': 3,
-            'thresh': 41,
-            'morph_op': (cv2.MORPH_ERODE, 1)
-        }
-    },
     'en': {
         # 黄色英文 (HSV方案 - 窄范围解决6/8粘连)
         'yellow': {

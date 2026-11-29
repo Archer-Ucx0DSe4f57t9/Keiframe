@@ -40,8 +40,8 @@ class _PhaseCandidate:
 class CradleOfDeathPhaseDetector:
     """Detects Cradle of Death phase changes from countdown growth."""
 
-    MIN_INCREASE_SECONDS = 300
-    MAX_INCREASE_SECONDS = 600
+    MIN_INCREASE_SECONDS = 420
+    MAX_INCREASE_SECONDS = 540
     REQUIRED_CONFIRMATIONS = 2
     CONFIRMATION_DRIFT_TOLERANCE_SECONDS = 2
     COOLDOWN_SECONDS = 5
@@ -67,6 +67,7 @@ class CradleOfDeathPhaseDetector:
     def reset(self) -> None:
         self.last_valid_countdown_seconds: Optional[int] = None
         self.last_valid_game_seconds: Optional[int] = None
+        self._low_reading = None
         self.current_phase = 0
         self._candidate: Optional[_PhaseCandidate] = None
         self._cooldown_until_game_second: Optional[int] = None
@@ -82,7 +83,11 @@ class CradleOfDeathPhaseDetector:
             self._accept_reading(countdown, game_time)
             return
 
-        if game_time <= self.last_valid_game_seconds:
+        if game_time < self.last_valid_game_seconds:
+            return
+        if game_time == self.last_valid_game_seconds and (
+            self._candidate is not None or countdown <= self.last_valid_countdown_seconds
+        ):
             return
 
         if self._candidate is not None:
@@ -90,9 +95,20 @@ class CradleOfDeathPhaseDetector:
             self._accept_reading(countdown, game_time)
             return
 
+        increase_amount = self._calculate_increase_amount(countdown, game_time)
+        # One low OCR outlier followed by a correct reading resembles a phase increase.
+        if increase_amount < -self.confirmation_drift_tolerance_seconds:
+            previous = self._low_reading
+            self._low_reading = countdown, game_time
+            if previous is None or game_time <= previous[1]:
+                return
+            expected = previous[0] - (game_time - previous[1])
+            if abs(countdown - expected) > self.confirmation_drift_tolerance_seconds:
+                return
+        self._low_reading = None
+
         if self._can_start_candidate(game_time):
-            increase_amount = self._calculate_increase_amount(countdown, game_time)
-            if self._is_phase_increase(increase_amount):
+            if countdown > self.last_valid_countdown_seconds and self._is_phase_increase(increase_amount):
                 self._candidate = _PhaseCandidate(
                     phase=self.current_phase + 1,
                     candidate_first_game_second=game_time,

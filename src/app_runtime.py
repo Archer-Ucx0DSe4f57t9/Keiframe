@@ -51,6 +51,7 @@ class AppRuntime:
         window.manual_map_selection = False
         window.toast_manager = ToastManager(window)
         window.map_event_manager = None
+        window.cradle_handler = None
         window.is_map_Malwarfare = False
         window.malwarfare_handler = None
         window.auto_map_variant_switching = False
@@ -255,6 +256,7 @@ class AppRuntime:
     def reset_game_info(self):
         window = self.window
 
+        map_loader.stop_cradle_of_death(window)
         window.logger.info("收到新游戏信号，正在重置识别器和游戏状态")
         if (
             hasattr(window, "enemy_composition_scheduler")
@@ -316,6 +318,7 @@ class AppRuntime:
             if hasattr(window, "timer") and window.timer:
                 window.timer.stop()
 
+            map_loader.stop_cradle_of_death(window)
             if hasattr(window, "toast_manager") and window.toast_manager:
                 window.toast_manager.shutdown()
 
@@ -387,6 +390,9 @@ class AppRuntime:
         window = self.window
 
         try:
+            # This exit path may still receive a queued game timer tick.
+            window._cradle_tracking_closed = True
+            map_loader.stop_cradle_of_death(window)
             if hasattr(window, "toast_manager") and window.toast_manager:
                 window.toast_manager.shutdown()
 

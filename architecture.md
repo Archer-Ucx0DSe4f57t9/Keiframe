@@ -66,7 +66,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 | 敌方组成被动更新 | 复用 `Mutator_and_enemy_race_recognizer` 的 perception loop | 使用锁内复制、锁外处理的最新截图执行 tooltip 检测、OCR 和匹配 | 真实 `PANEL_FOUND`、确认和 expiry 分别通过 Qt signal 交给主线程；只有确认写入 `GlobalState.enemy_composition` |
 | 净网行动识别线程 | `MalwarfareMapHandler` | 单序列调用 frozen OCR；Count 约 1 秒一次，Time/Paused 约 0.13 秒一次 | 主线程轮询其最新结构化数据 |
 | 小地图红点 worker | `MinimapRedDotDetector` | 按监控规则分析共享截图 | `MapVariantAutoResolver` 查询结果并切图 |
-| 死亡摇篮识别线程 | `CradleOfDeathMapHandler` | 识别倒计时并产生阶段事件 | 当前尚未由主窗口创建或消费 |
+| 死亡摇篮识别线程 | CradleOfDeathMapHandler | 消费原生面板裁片并确认加时 | 主线程先消费阶段事件，再按游戏秒刷新波次 Toast |
 
 线程安全规则：
 
@@ -175,7 +175,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 - 开发诊断可在构造 Handler 时显式传入 `diagnostic_ui_profile_override="Normal"` 和 `diagnostic_count_color_override`；覆盖值只用于验证接入，不根据模型预测猜测颜色，也不会把 `Count=None` 发布为可信结果。
 - 3840 Runtime/manifest/model 初始化失败会明确报错；单帧执行失败会丢弃该帧，均不回退到 2560 模型。
 - `[RuntimeDiag]` 到 `[EventDiag]` 的限频日志覆盖运行路径、地图选择、截图、Handler、原始识别/发布和事件管理器入口；正常路径使用 `DEBUG`，只有几何/分辨率失效等导致功能降级的非预期情况才使用 `WARNING`，默认不会录制视频或逐帧刷屏。
-- `malwarfare_map_handler_legacy.py` 与旧模板 OCR/资源保持不变，作为英文过渡兼容实现；事件管理器和对外结果 contract 不变。
+- `malwarfare_map_handler_legacy.py`、`malwarfate_ocr_processor.py` 和 `en_*` 模板保留在原路径，仅供英文路由使用。中文旧模板识别与未参与推理的 3840 Time Candidate-v4 归档到 `archived/`；3840 清单仅校验现行运行时文件，事件管理器和对外结果 contract 不变。
 
 `src/map_handlers/map_variant_auto_resolver.py`
 
@@ -195,7 +195,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 - `ocr_provider.py`：提供与识别器解耦的 OCRProvider 接口；其中的 RapidOCR provider 和 Tesseract provider 仅用于 benchmark、开发测试和回归比较，不进入生产装配。
 - `white_supply_recognizer.py`：从白色 UI 数字读取当前/最大补给。截图服务在缩放前复制三档尺寸的原生人口裁片，并在同一把 `screenshot_lock` 下与标准截图更新。`SupplyNotifier` 释放锁后将中文裁片传给 V3 字形质心模型。英文从标准帧读取并使用原有滑窗模板。
 - `minimap_red_dot_detector.py`：对小地图局部区域进行多帧红点跟踪与评分。
-- `cradle_of_death_countdown_recognizer.py`：读取“死亡摇篮”局内倒计时；当前属于未接入组件。
+- `cradle_of_death_countdown_recognizer.py` 为旧版离线模板调试器保留导入入口。死亡摇篮识别与提醒代码集中在 `src/map_handlers/Cradle of Death/`。
 
 识别器依赖 `resources/templates/`，其输出应是结构化数据而不是 UI 操作。
 
@@ -316,6 +316,10 @@ SC2 客户端区原生 BGR 帧
   -> Toast 提醒
 ```
 
+### 5.5 死亡摇篮
+
+地图选为“死亡摇篮”、游戏语言为中文且局内时间超过 1:00 时，截图线程在缩放前交付右上角面板和采样时的游戏秒。后台线程确认倒计时增加 420～540 秒后，发布阶段编号和首次观察到跳变的游戏秒。主线程取消旧阶段剩余波次，在标准 DB 时间线刷新后更新偷车 Toast。同图重新装载 DB 时保留偷车波次的警告音播放状态。
+
 ## 6. 生命周期
 
 ### 地图切换
@@ -376,7 +380,7 @@ SC2 客户端区原生 BGR 帧
 - 标准化到 1920 宽只能解决部分分辨率差异，ROI 仍会受纵横比、语言、UI 布局和游戏更新影响。
 - 根目录与 `src/` 的依赖清单不一致，开发环境和嵌入式发布环境可能出现版本差异。
 - `tests/` 同时包含测试、工具和样本，不能作为一个整体自动发现执行。
-- “死亡摇篮”组件已有实现但未进入装配和生命周期，集成前不能视为可用功能。
+- 中文“死亡摇篮”依靠连续观测确定阶段。中途启用或长期看不到面板时可能错过跳变。
 - `map_processor.py` 与敌方组成数据存在，但不在当前主数据流中，修改时需先确认保留目的。
 
 ## 9. 架构不变量
