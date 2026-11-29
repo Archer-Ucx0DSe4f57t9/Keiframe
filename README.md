@@ -14,6 +14,7 @@ KeiFrame 是一个面向《星际争霸 II》合作模式的 Windows 桌面辅�
 - 识别敌方种族和突变因子；按配置显示图标、文字与音频提醒。
 - 可在“自动提示”设置中整体启停敌方特殊单位识别与提醒（默认启用）；启用且可选 PP-OCRv5 addon 可用时识别敌方组成，真实检测到 tooltip 后才显示无声识别状态，成功显示名称，单次超时后提示悬停重试。关闭或没有 addon 时不会执行该识别，也不显示状态或追加注意单位，敌方种族与突变识别不受影响。
 - 提供自定义倒计时、地图笔记、泽拉图神器提醒和补给提醒。
+- 中文白字人口识别使用 V3 字形质心模型，支持原生客户端区 1920×1080、2560×1440 和 3840×2160。英文人口识别使用模板匹配。
 - 对“净网行动”按游戏语言选择中文 frozen OCR 或英文 legacy OCR；中文根据 SC2 客户端宽度自动选择 1920、2560 或 3840 Runtime。
 - 对部分存在分支的地图使用小地图红点检测自动选择版本，用户可手动覆盖。
 - 提供设置窗口、全局快捷键、系统托盘和可锁定的置顶窗口。
@@ -81,6 +82,7 @@ Keiframe/
 - `resources/enemy_comps/*.csv`：已确认敌方组成的 t1~t7 注意单位资料；标准地图、部署突变和“净网行动”提醒管理器通过共享 Advisor 一次性加载，并按英文或中文组成名查询。
 - `src/game_readers/enemy_composition_catalog.py`：19 条敌方组成的 canonical English、已验证中文名、种族和 OCR aliases；这是生产识别与展示的唯一 catalog source of truth。
 - `resources/templates/`：突变、种族、补给、小地图和特殊地图识别模板。
+- `resources/templates/white_supply/supply_zh_v3.npz` 随主程序发布。旧中文模板保存在 `archived/resources/templates/white_supply/cn/`，可供开发对照。
 - `resources/templates/malwarfare/runtime_1920_2560/` 与 `config/malwarfare_zh.json`：中文“净网行动” 1920/2560 版本化推理资源。
 - `resources/templates/malwarfare/runtime_3840/`：原生 3840×2160 frozen Runtime Bundle，Time 使用独立验证通过的 Candidate-v5（Normal-only Centroid NCC + v5 Presence）；包含 manifest、模型哈希和纯推理资源，不依赖开发仓库的 analysis、recordings、Candidate、Shadow 或 GT。
 - `resources/templates/malwarfare/en_*` 与 `zh_*`：旧模板 OCR 资源，继续供英文 legacy Handler 等兼容路径使用。

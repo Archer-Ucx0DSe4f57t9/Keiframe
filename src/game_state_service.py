@@ -10,6 +10,7 @@ import mss
 import cv2
 import numpy as np
 from PyQt5 import QtCore
+from src.game_readers.supply_centroid import NativeSupplyCrop
 from src.map_handlers.IdentifyMap import identify_map
 from src import config
 from src.utils.debug_utils import get_mock_data, reset_mock, get_mock_screen_data
@@ -50,8 +51,8 @@ class GlobalState:
         
         # 截图相关信息
         self.latest_screenshot = None  # 存储BGR格式的numpy数组
-        # 仅在 3840 Runtime 显式启用且客户端区原生为 3840x2160 时保留。
-        # 旧识别器继续只消费 latest_screenshot，不受此字段影响。
+        self.latest_supply_crop: NativeSupplyCrop | None = None
+        # 净网 Runtime 诊断所需的原生 3840x2160 帧。
         self.latest_malwarfare_native_screenshot = None
         self.latest_screenshot_native_shape = None
         self.screenshot_timestamp = 0
@@ -128,6 +129,8 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
         # 如果游戏ID发生变化，说明是新游戏
         if new_game_id != state.current_game_id:
             state.current_game_id = new_game_id
+            with state.screenshot_lock:
+                state.latest_supply_crop = None
             logger.debug(
                 "[MapDiag] /game/ 玩家解析成功: count=%d, players=%s",
                 len(players),
@@ -217,6 +220,8 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
 
     # 从游戏内切换到非游戏内时，如果本局触发过 message_presenter，则重置一次
     if previous_is_in_game is True and new_is_in_game is False:
+        with state.screenshot_lock:
+            state.latest_supply_crop = None
         if state.message_presenter_triggered:
             logger.info('检测到离开游戏，且本局触发过消息播报，执行 reset_game_info')
             progress_callback.emit(['reset_game_info'])
@@ -230,6 +235,8 @@ def _capture_game_screen(sct):
     try:
         # 基础检查：游戏是否激活且在进行中
         if not is_game_active(): # 如果你需要只在游戏窗口激活时截图，保留此行；否则可去掉
+            with state.screenshot_lock:
+                state.latest_supply_crop = None
             _log_capture_diagnostic(
                 "inactive",
                 "debug",
@@ -242,6 +249,7 @@ def _capture_game_screen(sct):
         sc2_rect = get_sc2_window_geometry()
         if not sc2_rect:
             with state.screenshot_lock:
+                state.latest_supply_crop = None
                 state.latest_screenshot_native_shape = None
                 state.latest_malwarfare_native_screenshot = None
                 state.screenshot_status_timestamp = time.perf_counter()
@@ -255,6 +263,7 @@ def _capture_game_screen(sct):
         x, y, w, h = sc2_rect
         if w <= 0 or h <= 0:
             with state.screenshot_lock:
+                state.latest_supply_crop = None
                 state.latest_screenshot_native_shape = None
                 state.latest_malwarfare_native_screenshot = None
                 state.screenshot_status_timestamp = time.perf_counter()
@@ -277,6 +286,7 @@ def _capture_game_screen(sct):
         # 3. 颜色空间转换 BGRA -> BGR
         game_screen_bgr = cv2.cvtColor(img_array, cv2.COLOR_BGRA2BGR)
         native_frame_shape = tuple(game_screen_bgr.shape)
+        supply_crop = NativeSupplyCrop.from_frame(game_screen_bgr)
         
         # 4. 在任何缩放发生前保留精确 3840 Runtime 所需原生帧。
         # 中文 Runtime 已按客户端宽度自动路由；旧配置开关不再参与选型。
@@ -299,6 +309,7 @@ def _capture_game_screen(sct):
         # 7. 更新全局状态 (加锁)
         with state.screenshot_lock:
             state.latest_screenshot = game_screen_bgr
+            state.latest_supply_crop = supply_crop
             state.latest_malwarfare_native_screenshot = malwarfare_native_bgr
             state.latest_screenshot_native_shape = native_frame_shape
             state.scale_factor = current_scale
@@ -319,6 +330,8 @@ def _capture_game_screen(sct):
             updated_timestamp,
         )
     except Exception as e:
+        with state.screenshot_lock:
+            state.latest_supply_crop = None
         logger.error(f"截图失败: {e}")
 
 

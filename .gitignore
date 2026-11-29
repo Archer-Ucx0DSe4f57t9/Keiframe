@@ -56,4 +56,5 @@ settings.json
 /python/share
 /.vs
 /debug
-/tests
+!/tests/
+!/tests/test_white_supply_recognizer.py

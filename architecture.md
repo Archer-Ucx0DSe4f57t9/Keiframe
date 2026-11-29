@@ -193,7 +193,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 - `enemy_composition_unit_advisor.py`：启动时一次性读取 `resources/enemy_comps/*.csv`，为英文/中文组成名建立同一份 t1~t7 注意单位 lookup；只消费确认后的状态，不参与 OCR，并在总开关关闭时统一返回无增强结果。
 - `ppocr_opencv_provider.py`：使用本地 addon 中的 PP-OCRv5 recognition model，通过 OpenCV DNN 在进程内只初始化一次；缺少 model/dict 时只禁用敌方组成识别。
 - `ocr_provider.py`：提供与识别器解耦的 OCRProvider 接口；其中的 RapidOCR provider 和 Tesseract provider 仅用于 benchmark、开发测试和回归比较，不进入生产装配。
-- `white_supply_recognizer.py`：从白色 UI 数字读取当前/最大补给。
+- `white_supply_recognizer.py`：从白色 UI 数字读取当前/最大补给。截图服务在缩放前复制三档尺寸的原生人口裁片，并在同一把 `screenshot_lock` 下与标准截图更新。`SupplyNotifier` 释放锁后将中文裁片传给 V3 字形质心模型。英文从标准帧读取并使用原有滑窗模板。
 - `minimap_red_dot_detector.py`：对小地图局部区域进行多帧红点跟踪与评分。
 - `cradle_of_death_countdown_recognizer.py`：读取“死亡摇篮”局内倒计时；当前属于未接入组件。
 

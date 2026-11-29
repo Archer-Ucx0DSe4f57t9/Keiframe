@@ -1,23 +1,11 @@
-# src/recognizers/white_supply_recognizer.py
 # -*- coding: utf-8 -*-
 """
-WhiteSupplyRecognizer
-
-用途：
-- 识别 StarCraft II 右上角白色人口数字，例如 39/100、12/100、18/90。
-- 使用固定 ROI + 白字提取 + 模板滑窗匹配。
-- 模板目录：resources/templates/white_supply/{cn,en,common}/
-- 模板文件名示例：0_01.png、0_02.png、9_01.png、slash_01.png。
-
-重点：
-- 不做连通域切字符，因为 / 可能和前一个数字的横向范围重叠。
-- 先找 slash，再按字符中心点分左右数字。
-- 同字符候选做 NMS，不同字符候选不互相压制。
-- ROI 和模板制作时保持同一套“白字 mask + 放大倍数”逻辑。
+识别 StarCraft II 右上角白色人口数字。
+中文使用三档原生像素字形质心模型，英文使用固定 ROI 和滑窗模板匹配。
 
 可直接测试：
-    python -m src.recognizers.white_supply_recognizer "H:/path/to/screenshot.png" --lang cn --debug
-    python -m src.recognizers.white_supply_recognizer "H:/path/to/screenshot.png" --lang en --debug
+    python -m src.game_readers.white_supply_recognizer "H:/path/to/screenshot.png" --lang cn --debug
+    python -m src.game_readers.white_supply_recognizer "H:/path/to/screenshot.png" --lang en --debug
 """
 
 from __future__ import annotations
@@ -27,12 +15,15 @@ import itertools
 import os
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Dict, List, Optional, Sequence, Tuple
+from zipfile import BadZipFile
 
 import cv2
 import numpy as np
 
 from src import config
+from src.game_readers.supply_centroid import NativeSupplyCrop, NativeSupplyModel
 from src.utils.fileutil import get_resources_dir
 from src.utils.logging_util import get_logger
 
@@ -198,6 +189,7 @@ class WhiteSupplyRecognizer:
         return "cn"
 
     def get_base_roi(self, lang: str, use_debug_roi: bool = False) -> Tuple[int, int, int, int]:
+        """Return the legacy template ROI, also used by offline comparisons."""
         if use_debug_roi:
             return tuple(self._cfg("SUPPLY_ROI_DEBUG", self.ROI_DEBUG))
 
@@ -813,23 +805,51 @@ class WhiteSupplyRecognizer:
         use_debug_roi: bool = False,
         save_debug: Optional[bool] = None,
     ) -> Optional[dict]:
-        """
-        识别人口。
+        """Read a full BGR screenshot and return a SupplyResult dict or None."""
+        lang = self.normalize_lang(lang)
+        if lang == "cn":
+            crop = NativeSupplyCrop.from_frame(img_bgr)
+            return self.recognize_chinese_crop(crop, save_debug) if crop is not None else None
+        return self.recognize_legacy(img_bgr, lang, scale_factor, use_debug_roi, save_debug)
 
-        返回：
-            {
-                "current": 39,
-                "max": 100,
-                "raw": "39/100",
-                "score": 0.86,
-                "lang": "cn",
-                "roi": (1805, 18, 82, 22),
-                "candidates": [...],
-                "selected": [...]
-            }
+    @cached_property
+    def _chinese_model(self) -> Optional[NativeSupplyModel]:
+        model_path = get_resources_dir("templates", "white_supply", "supply_zh_v3.npz")
+        if model_path is None:
+            return None
+        try:
+            return NativeSupplyModel(model_path)
+        except (OSError, EOFError, BadZipFile, KeyError, TypeError, ValueError) as exc:
+            self.logger.error("中文人口模型加载失败：%s", exc)
+            return None
 
-        失败返回 None。
-        """
+    def recognize_chinese_crop(
+        self, crop: NativeSupplyCrop, save_debug: Optional[bool] = None,
+    ) -> Optional[dict]:
+        model = self._chinese_model
+        reading = model.read(crop) if model is not None else None
+        result = None
+        if reading is not None:
+            raw, score = reading
+            current, maximum = map(int, raw.split("/"))
+            result = SupplyResult(current, maximum, raw, score, "cn", crop.roi, [], []).to_dict()
+
+        do_debug = self.debug if save_debug is None else bool(save_debug)
+        if do_debug:
+            self._save_png_unicode(os.path.join(self.debug_dir, "supply_cn_roi_raw.png"), crop.pixels)
+            with open(os.path.join(self.debug_dir, "supply_cn_matches.txt"), "w", encoding="utf-8") as stream:
+                stream.write(f"client_width: {crop.client_width}\nroi: {crop.roi}\nresult: {result}\n")
+        return result
+
+    def recognize_legacy(
+        self,
+        img_bgr: np.ndarray,
+        lang: Optional[str] = None,
+        scale_factor: Optional[float] = None,
+        use_debug_roi: bool = False,
+        save_debug: Optional[bool] = None,
+    ) -> Optional[dict]:
+        """Read with the sliding-window templates for English or offline comparisons."""
         lang = self.normalize_lang(lang)
 
         roi_raw, roi_mask, roi_scaled, roi, base_roi = self._prepare_roi_mask(
@@ -930,9 +950,9 @@ def _main():
     parser = argparse.ArgumentParser(description="Test WhiteSupplyRecognizer")
     parser.add_argument("image", help="截图路径")
     parser.add_argument("--lang", default="cn", choices=["cn", "en"], help="游戏语言")
-    parser.add_argument("--scale", type=float, default=None, help="截图缩放倍数；默认按宽度/1920 自动计算")
+    parser.add_argument("--scale", type=float, default=None, help="英文模板截图缩放倍数，默认按宽度/1920 自动计算")
     parser.add_argument("--debug", action="store_true", help="保存 debug 图")
-    parser.add_argument("--debug-roi", action="store_true", help="使用更大的调试 ROI")
+    parser.add_argument("--debug-roi", action="store_true", help="英文模板识别使用更大的调试 ROI")
     parser.add_argument("--debug-dir", default=None, help="debug 输出目录")
     parser.add_argument("--template-root", default=None, help="模板根目录，默认 resources/templates/white_supply")
     args = parser.parse_args()

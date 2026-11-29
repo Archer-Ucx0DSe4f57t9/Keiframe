@@ -186,24 +186,28 @@ class SupplyNotifier:
             self._reset_condition_and_hide(reason="game_not_active")
             return
 
+        lang = self._get_recognizer_lang()
         with state.screenshot_lock:
             game_screen = state.latest_screenshot
+            supply_crop = state.latest_supply_crop
             scale_factor = state.scale_factor
 
-        if game_screen is None:
+        if game_screen is None or (lang == "cn" and supply_crop is None):
             self._reset_condition_and_hide(reason="no_screenshot")
             return
 
         self._last_screen_shape = game_screen.shape[:2]
-        lang = self._get_recognizer_lang()
 
         try:
-            result = self.recognizer.recognize(
-                game_screen,
-                lang=lang,
-                scale_factor=scale_factor,
-                save_debug=False,
-            )
+            if lang == "cn":
+                result = self.recognizer.recognize_chinese_crop(supply_crop, save_debug=False)
+            else:
+                result = self.recognizer.recognize(
+                    game_screen,
+                    lang=lang,
+                    scale_factor=scale_factor,
+                    save_debug=False,
+                )
         except Exception as e:
             self.logger.error(f"SupplyNotifier 识别人口失败: {e}", exc_info=True)
             result = None
