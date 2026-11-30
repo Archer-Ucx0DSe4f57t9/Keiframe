@@ -86,8 +86,9 @@ class OpenCVDNNPPOCRv5Provider:
         model_started = time.perf_counter()
         try:
             self._net = cv2.dnn.readNetFromONNX(str(self.model_path))
+            # CPU is already the default target. OpenCV 5's graph engine can
+            # warn when setPreferableTarget is called even for CPU.
             self._net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
-            self._net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
         except Exception as exc:
             raise RuntimeError(
                 "OpenCV DNN PP-OCRv5 initialization failed for "
