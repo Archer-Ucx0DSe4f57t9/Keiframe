@@ -152,9 +152,11 @@ class CradleOfDeathPhaseDetector:
         self.last_valid_game_seconds = game_time
 
     def _calculate_increase_amount(self, countdown: int, game_time: int) -> int:
-        elapsed = game_time - self.last_valid_game_seconds
-        expected_countdown = max(0, self.last_valid_countdown_seconds - elapsed)
-        return countdown - expected_countdown
+        # Both deadlines are in game seconds, even if the first readable frame
+        # after a bonus arrives past the old deadline.
+        previous_deadline = self.last_valid_game_seconds + self.last_valid_countdown_seconds
+        current_deadline = game_time + countdown
+        return current_deadline - previous_deadline
 
     def _is_phase_increase(self, increase_amount: int) -> bool:
         return self.min_increase_seconds <= increase_amount <= self.max_increase_seconds

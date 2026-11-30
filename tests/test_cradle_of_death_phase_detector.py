@@ -68,6 +68,35 @@ class CradleOfDeathPhaseDetectorTest(unittest.TestCase):
             detector.update(value, t)
         self.assertEqual([], detector.consume_events())
 
+    def test_last_second_bonus_after_red_flash_anchors_first_recovered_reading(self):
+        # At game second 600 the display reads 1:30. At 689, 0:01 becomes 7:31.
+        # Red frames have no digits and the handler skips them completely.
+        for delay in (0, 4, 35):
+            with self.subTest(delay=delay):
+                detector = CradleOfDeathPhaseDetector()
+                detector.update(90, 600)
+                first_seen = 689 + delay
+                remaining = 451 - delay
+                detector.update(remaining, first_seen)
+                detector.update(remaining - 1, first_seen + 1)
+                self.assertEqual([], detector.consume_events())
+                detector.update(remaining - 2, first_seen + 2)
+                self.assertEqual([{
+                    "phase": 1,
+                    "phase_start_game_second": first_seen,
+                    "detected_countdown_seconds": remaining,
+                    "increase_amount": 450,
+                }], detector.consume_events())
+
+    def test_stale_baseline_cannot_turn_a_7_31_reading_into_a_single_bonus(self):
+        detector = CradleOfDeathPhaseDetector()
+        detector.update(90, 600)
+        # The deadline has moved from 690 to 1351, outside one phase increase.
+        for elapsed in range(3):
+            detector.update(451 - elapsed, 900 + elapsed)
+        self.assertEqual([], detector.consume_events())
+        self.assertEqual(0, detector.get_state()["current_phase"])
+
     def test_first_high_frame_in_same_game_second_anchors_phase(self):
         detector = CradleOfDeathPhaseDetector()
         for t, value in ((100, 300), (100, 780), (100, 780), (101, 779), (102, 778)):
