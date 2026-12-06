@@ -9,6 +9,7 @@ set "SPEC_FILE=Keiframe.spec"
 set "RELEASE_DIR=%SCRIPT_DIR%dist\Keiframe_Release_v108"
 set "ADDON_DIR=%SCRIPT_DIR%dist\KeiFrame_PP-OCRv5_Addon"
 set "OCR_SOURCE_DIR=%SCRIPT_DIR%resources\ocr\ppocrv5"
+set "MEMO_SOURCE_DIR=%SCRIPT_DIR%resources\memo"
 :: =========================================
 
 cd /d "%SCRIPT_DIR%"
@@ -39,10 +40,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: 主包复制所有运行时资源，但 PP-OCRv5 模型和字典属于独立 addon。
+:: 主包排除 OCR addon 和开发仓库中的地图笔记图片。
 if exist "%SCRIPT_DIR%resources" (
-    echo 正在复制主程序资源（排除 OCR addon）...
-    robocopy "%SCRIPT_DIR%resources" "%RELEASE_DIR%\resources" /E /XD "%OCR_SOURCE_DIR%" /NFL /NDL /NJH /NJS /NP
+    echo 正在复制主程序资源（排除 OCR addon 和 memo）...
+    robocopy "%SCRIPT_DIR%resources" "%RELEASE_DIR%\resources" /E /XD "%OCR_SOURCE_DIR%" "%MEMO_SOURCE_DIR%" /NFL /NDL /NJH /NJS /NP
     if errorlevel 8 (
         echo [错误] 主程序资源复制失败！
         pause

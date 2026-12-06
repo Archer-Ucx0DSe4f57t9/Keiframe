@@ -60,3 +60,5 @@ settings.json
 !/tests/test_white_supply_recognizer.py
 
 !/tests/test_cradle_of_death_*.py
+!/tests/test_control_window.py
+!/tests/test_toolbar_logo.py

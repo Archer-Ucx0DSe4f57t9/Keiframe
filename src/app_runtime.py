@@ -8,7 +8,6 @@ from PyQt5.QtCore import QPoint, QTimer, Qt
 from PyQt5.QtWidgets import QApplication
 
 from src import (
-    app_window_manager,
     config,
     config_hotkeys,
     game_state_service,
@@ -197,27 +196,18 @@ class AppRuntime:
     def _initialize_control_window_and_connections(self):
         window = self.window
 
-        window.control_window = ControlWindow()
-        window.control_window.move(
-            window.x(),
-            window.y() - window.control_window.height(),
-        )
-        window.control_window.state_changed.connect(
-            lambda unlocked: app_window_manager.on_control_state_changed(
-                window,
-                unlocked,
-            )
-        )
-        window.windowHandle().windowStateChanged.connect(
-            lambda: app_window_manager.update_control_window_position(window)
-        )
+        window.control_window = ControlWindow(window)
+        window.control_window.state_changed.connect(window.on_control_state_changed)
+        window.windowHandle().screenChanged.connect(window.show_control_window)
+        window.windowHandle().windowStateChanged.connect(window.show_control_window)
 
         window.progress_signal.connect(window.handle_progress_update)
         window.mutator_and_enemy_race_recognition_signal.connect(
             window.handle_mutator_and_enemy_race_recognition_update
         )
 
-        QTimer.singleShot(50, window.show_control_window)
+        window.on_control_state_changed(window.control_window.is_unlocked)
+        window.show_control_window()
 
     def _show_initial_window_state(self):
         window = self.window
@@ -242,11 +232,6 @@ class AppRuntime:
                 | win32con.SWP_NOSIZE
                 | win32con.SWP_NOACTIVATE,
             )
-
-        QTimer.singleShot(
-            100,
-            lambda: app_window_manager.on_control_state_changed(window, False),
-        )
 
     def run_async_game_scheduler(self, progress_signal):
         asyncio.run(

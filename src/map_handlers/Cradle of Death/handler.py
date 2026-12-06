@@ -67,6 +67,7 @@ class CradleOfDeathMapHandler:
                 break
             self.waves.on_phase_started(event["phase"], event["phase_start_game_second"])
         self.waves.update(game_second, True, enemy_race)
+        return self.waves.get_next_wave_remaining_seconds(game_second)
 
     def shutdown(self):
         with self._condition:

@@ -134,10 +134,6 @@ def update_game_time(window):
                                 window.logger.debug("游戏暂停或无有效OCR数据，跳过地图事件更新。")
                     else:
                         # 标准地图逻辑按秒处理即可
-                        if window.countdown_label.isVisible():
-                            window.countdown_label.hide()
-                            window.countdown_label.setText("")
-
                         if is_new_game_second:
                             map_variant_switched = False
 
@@ -187,7 +183,16 @@ def update_game_time(window):
             window.time_label.setText("00:00")
 
         # DB alerts occupy the top rows. Refresh the wave after their IDs are known.
-        update_cradle_of_death(window)
+        remaining = update_cradle_of_death(window)
+        if not window.is_map_Malwarfare and getattr(window, "cradle_handler", None) is not None:
+            label = window.countdown_label
+            if remaining is None:
+                label.hide()
+                label.setText("")
+            else:
+                minutes, seconds = divmod(remaining, 60)
+                label.setText(f"({minutes}:{seconds:02d})")
+                label.show()
 
     except Exception as e:
         window.logger.error(f'获取游戏时间失败: {str(e)}\n{traceback.format_exc()}')

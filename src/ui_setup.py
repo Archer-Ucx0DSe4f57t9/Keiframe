@@ -337,7 +337,7 @@ def setup_mutator_ui(window):
 def setup_bottom_buttons(window):
     """
     初始化表格下方的功能按钮区域
-    包含：Memo 按钮、预留位置、以及废弃的指挥官替换按钮占位
+    独立锁定控制窗覆盖首位占位控件，其他按钮由主窗口接收点击。
     """
     # --- 常量定义 ---
     AREA_HEIGHT = 35  # 底部区域总高度
@@ -387,9 +387,32 @@ def setup_bottom_buttons(window):
 
     # --- 4. 依次添加按钮 ---
     
+    window.lock_anchor = QWidget(window.bottom_button_area)
+    window.lock_anchor.setFixedSize(BTN_SIZE, BTN_SIZE)
+    window.lock_anchor.setAttribute(Qt.WA_TransparentForMouseEvents)
+    layout.addWidget(window.lock_anchor)
+
+    separator = QWidget(window.bottom_button_area)
+    separator.setFixedSize(1, 17)
+    separator.setStyleSheet("background-color: rgba(200, 200, 200, 80);")
+    layout.addWidget(separator, 0, Qt.AlignVCenter)
+
     window.memo_btn = add_icon_button("📝", "笔记本")
     window.countdown_btn = add_icon_button("⏰", "自定义倒计时")
 
+    # 底栏按配置一次性定宽。预留全部按钮和间距，窄窗口不显示字标。
+    logo = QPixmap(os.path.join(get_resources_dir("icons"), "keiframe.png"))
+    required_width = layout.minimumSize().width() + layout.spacing() + logo.width()
+    if not logo.isNull() and required_width <= window.bottom_button_area.width():
+        layout.setAlignment(Qt.AlignVCenter)
+        layout.addStretch()
+        label = QLabel(window.bottom_button_area)
+        label.setObjectName("keiframeLogo")
+        label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        label.setStyleSheet("background: transparent;")
+        label.setPixmap(logo)
+        label.setFixedSize(logo.size())
+        layout.addWidget(label)
 
     # --- 5. 处理废弃的 Replace Commander Button (隐藏占位) ---
     # 注意：这个按钮我们不放入布局，直接隐藏即可
@@ -402,10 +425,10 @@ def setup_bottom_buttons(window):
     final_height = window.bottom_button_area.geometry().bottom() + 5
     window.main_container.setFixedHeight(final_height)
     window.setFixedHeight(window.main_container.height())
-    
-    # 定位：左侧留 5px 边距，垂直居中
-    # 垂直居中计算: (AREA_HEIGHT - BTN_SIZE) / 2 = (35 - 27) / 2 = 4
-    window.memo_btn.move(5, 4)
+    # 初始定位用的是临时高度，底栏确定后避免锁开关落在任务栏下方。
+    available = QApplication.primaryScreen().availableGeometry()
+    if window.y() + final_height > available.bottom() + 1:
+        window.move(window.x(), max(available.top(), available.bottom() + 1 - final_height))
     
 
 def pinyin_key(text: str):

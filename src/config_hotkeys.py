@@ -109,13 +109,8 @@ def init_global_hotkeys(window):
             logger.error("注册全局快捷键失败:", e)
         
 def handle_lock_shortcut(window):
-    """处理锁定快捷键 (原 handle_lock_shortcut)"""
-    window.logger.debug(f'检测到锁定快捷键组合: {config.LOCK_SHORTCUT}')
-    # 切换控制窗口的锁定状态
-    window.control_window.is_locked = not window.control_window.is_locked
-    window.control_window.update_icon()
-    # 发送状态改变信号
-    window.control_window.state_changed.emit(not window.control_window.is_locked)
+    """沿用主窗口信号，确保在 Qt 主线程切换。"""
+    window.lock_signal.emit()
 
 def handle_map_switch_hotkey(window):
     """处理地图切换快捷键 (原 handle_map_switch_hotkey)"""

@@ -61,10 +61,14 @@ class TimerWindow(QMainWindow):
 
     def show_control_window(self):
         """辅助方法：确保 control_window 存在后才显示和定位"""
-        if self.control_window:
-            # 注意：调用 app_window_manager 模块中的函数进行位置更新
+        if self.control_window and self.isVisible() and not self.isMinimized():
             app_window_manager.update_control_window_position(self)
             self.control_window.show()
+
+    def hideEvent(self, event):
+        if getattr(self, "control_window", None):
+            self.control_window.hide()
+        super().hideEvent(event)
 
     def moveEvent(self, event):
         """鼠标移动事件，用于更新控制窗口位置"""
@@ -91,9 +95,7 @@ class TimerWindow(QMainWindow):
         """主线程执行：实际UI操作"""
         self.logger.debug(f'检测到锁定快捷键组合: {config.LOCK_SHORTCUT}')
         if self.control_window:
-            self.control_window.is_locked = not self.control_window.is_locked
-            self.control_window.update_icon()
-            self.control_window.state_changed.emit(not self.control_window.is_locked)
+            self.control_window.toggle_lock()
 
     # 4. 倒计时 (已修复，保持现状，确保名字对应)
     def handle_countdown_hotkey(self):
@@ -278,6 +280,7 @@ class TimerWindow(QMainWindow):
         """窗口显示事件，确保窗口始终保持在最上层"""
         super().showEvent(event)
         app_window_manager.showEvent_handler(self, event)
+        self.show_control_window()
         
     def safe_exit(self):
         """关闭所有后台处理器和监听器"""

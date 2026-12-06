@@ -25,12 +25,21 @@ def update_control_window_position(window):
     if window.control_window is None:
         return
     
-    current_screen = window.get_current_screen()
-    screen_geometry = current_screen.geometry()
+    window.control_window.move(window.lock_anchor.mapToGlobal(QPoint(0, 0)))
 
-    # 确保控制窗口不会超出屏幕顶部
-    new_y = max(screen_geometry.y(), window.y() - window.control_window.height())
-    window.control_window.move(window.x(), new_y)
+
+def keep_lock_on_screen(window, release_pos):
+    """只在拖动结束且锁按钮被屏幕边界裁切时调整主窗口。"""
+    anchor = window.lock_anchor
+    rect = QRect(anchor.mapToGlobal(QPoint()), anchor.size())
+    if any(screen.availableGeometry().contains(rect) for screen in QApplication.screens()):
+        return
+    screen = QApplication.screenAt(release_pos) or window.get_current_screen()
+    area = screen.availableGeometry()
+    x = max(area.left(), min(rect.x(), area.right() + 1 - rect.width()))
+    y = max(area.top(), min(rect.y(), area.bottom() + 1 - rect.height()))
+    window.move(window.pos() + QPoint(x, y) - rect.topLeft())
+
 
 # 辅助函数 3: 鼠标按下事件处理
 def mousePressEvent_handler(window, event):
@@ -109,6 +118,8 @@ def mouseMoveEvent_handler(window, event):
 def mouseReleaseEvent_handler(window, event):
     """鼠标释放事件 (原 TimerWindow.mouseReleaseEvent)"""
     if event.button() == Qt.LeftButton:
+        if getattr(window, "is_dragging", False):
+            keep_lock_on_screen(window, event.globalPos())
         window.is_dragging = False
         event.accept()
 

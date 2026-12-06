@@ -35,6 +35,15 @@ class SettingsTabsBuilder:
             ]
         )
 
+        parent.add_row(
+            layout,
+            "启动时界面状态 (Startup State):",
+            'START_LOCKED',
+            'combo',
+            items=[("解锁", False), ("锁定", True)]
+        )
+        parent.widgets['START_LOCKED']['widget'].setToolTip("保存后下次启动生效")
+
         gb_window = QGroupBox("窗口与表格设置 (Window & Table)")
         gl_window = QFormLayout(gb_window)
         parent.add_row(gl_window, "主窗口位置:", 'MAIN_WINDOW_POS', 'point')

@@ -7,13 +7,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PyQt5.QtWidgets import QApplication, QTableWidget
+from PyQt5.QtWidgets import QApplication, QTableWidget, QWidget
 
 from src import config, game_state_service
 from src.app_runtime import AppRuntime
 from src.game_time_handler import update_game_time
 from src.map_handlers import map_loader
 from src.presentation_modules import toast_manager
+from src.ui_setup import setup_time_labels
 
 package = "src.map_handlers.Cradle of Death"
 handler_type = import_module(package).CradleOfDeathMapHandler
@@ -84,9 +85,9 @@ class CradleIntegrationTest(unittest.TestCase):
         for second in range(100, 105):
             handler.capture(frame, second, second)
             self.assertEqual(ack.get(timeout=3), second)
-        handler.update(251, "Zerg")
+        self.assertEqual(handler.update(259, "Zerg"), 30)
         self.assertEqual(toast.show_map_countdown_alert.call_args.args[1:],
-                         (30, "30秒后  04:41\t偷车波次\tt1", True, "Default.mp3"))
+                         (30, "30秒后  04:49\t偷车波次\tt1", True, "Default.mp3"))
 
 
 class CradleRuntimeTest(unittest.TestCase):
@@ -101,11 +102,12 @@ class CradleRuntimeTest(unittest.TestCase):
         state.game_time = 180
         state.enemy_race = "Terran"
         self.window = SimpleNamespace(
-            game_state=state, logger=Mock(), time_label=Mock(), countdown_label=Mock(),
+            game_state=state, logger=Mock(), current_time="00:00", main_container=QWidget(),
             table_area=QTableWidget(), combo_box=Mock(), map_version_group=Mock(),
             maps_db=None, malwarfare_handler=None, manual_map_selection=True,
             _last_dispatch_game_second=None,
         )
+        setup_time_labels(self.window)
         self.window.toast_manager = toast_manager.ToastManager(self.window)
         db_rows = [{"time": {"label": "06:00"}, "event": "固定波次", "army": "t1",
                     "sound": "", "hero": ""}]
@@ -126,10 +128,34 @@ class CradleRuntimeTest(unittest.TestCase):
         update_game_time(self.window)
         self.window.cradle_handler.waves.on_phase_started(1, 180)
 
+    def test_wave_label_from_confirmation_through_last_wave(self):
+        window = self.window
+        label = window.countdown_label
+        self.assertTrue(label.isHidden())
+        for second, expected in [(180, "(3:08)"), (320, "(0:48)"), (320, "(0:48)"),
+                                 (338, "(0:30)"), (367, "(0:01)"), (368, "(2:00)"), (488, "")]:
+            window.game_state.game_time = second
+            update_game_time(window)
+            self.assertEqual(label.text(), expected)
+            self.assertEqual(label.isHidden(), not expected)
+        window.logger.error.assert_not_called()
+
+    def test_phase_change_in_same_second_and_map_switch(self):
+        window = self.window
+        window.game_state.game_time = 338
+        update_game_time(window)
+        self.assertEqual(window.countdown_label.text(), "(0:30)")
+        window.cradle_handler._events.put({"phase": 2, "phase_start_game_second": 336})
+        update_game_time(window)
+        self.assertEqual(window.countdown_label.text(), "(2:03)")
+        map_loader.handle_map_selection(window, "升格之链")
+        self.assertTrue(window.countdown_label.isHidden())
+        self.assertEqual(window.countdown_label.text(), "")
+
     def test_simultaneous_db_and_wave_toasts_then_map_reload(self):
         window = self.window
         manager = window.toast_manager
-        window.game_state.game_time = 330
+        window.game_state.game_time = 338
         update_game_time(window)
         wave_id = "cradle_of_death_phase_1_wave_1"
         db_toast = manager.map_alerts["map_event_0"]
@@ -138,11 +164,13 @@ class CradleRuntimeTest(unittest.TestCase):
         self.assertIn("偷车波次", wave_toast.update_message.call_args.args[0])
         self.assertEqual(wave_toast.update_message.call_args.kwargs["y"],
                          db_toast.update_message.call_args.kwargs["y"] + config.TOAST_LINE_HEIGHT)
-        window.game_state.game_time = 350
+        window.game_state.game_time = 358
         update_game_time(window)
         handler = window.cradle_handler
         map_loader.handle_map_selection(window, "死亡摇篮")
-        window.game_state.game_time = 351
+        self.assertEqual(window.countdown_label.text(), "(0:10)")
+        self.assertFalse(window.countdown_label.isHidden())
+        window.game_state.game_time = 359
         update_game_time(window)
         self.assertIs(window.cradle_handler, handler)
         self.assertIs(manager.map_alerts[wave_id], wave_toast)
@@ -199,6 +227,8 @@ class CradleRuntimeTest(unittest.TestCase):
         self.assertFalse(handler._thread.is_alive())
         self.assertIsNone(window.cradle_handler)
         self.assertIsNone(window.game_state.cradle_capture)
+        self.assertTrue(window.countdown_label.isHidden())
+        self.assertEqual(window.countdown_label.text(), "")
         self.assertFalse(window.toast_manager.map_alerts)
         window.logger.error.assert_not_called()
         if method != "reset_game_info":

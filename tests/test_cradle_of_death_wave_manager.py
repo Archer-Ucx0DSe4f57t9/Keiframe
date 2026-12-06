@@ -43,6 +43,23 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
     def tearDown(self):
         config.MAP_ALERT_SECONDS = self.original_map_alert_seconds
 
+    def test_next_wave_is_read_only_and_tracks_only_current_phase(self):
+        remaining = self.manager.get_next_wave_remaining_seconds
+        self.assertIsNone(remaining(180))
+        self.manager.on_phase_started(1, 180)
+        before = self.manager.get_wave_states()
+        self.assertEqual(remaining(320), 48)
+        self.assertEqual(remaining(368), 120)
+        self.assertIsNone(remaining(488))
+        self.assertEqual(self.manager.get_wave_states(), before)
+        self.assertFalse(self.toast_manager.show_calls)
+        self.manager.update(338, True)
+        self.assertEqual(remaining(338), 30)
+        self.manager.on_phase_started(2, 338)
+        self.assertEqual(remaining(338), 125)
+        self.manager.reset()
+        self.assertIsNone(remaining(338))
+
     def test_phase_1_creates_two_waves(self):
         self.manager.on_phase_started(1, 10)
 
@@ -52,7 +69,7 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
         self.assertEqual([state["phase"] for state in states], [1, 1])
         self.assertEqual([state["wave_index"] for state in states], [1, 2])
         self.assertEqual([state["phase_start_game_second"] for state in states], [10, 10])
-        self.assertEqual([state["target_game_second"] for state in states], [190, 310])
+        self.assertEqual([state["target_game_second"] for state in states], [198, 318])
         self.assertEqual([state["army_strength"] for state in states], ["t1", "t1"])
         self.assertEqual(
             [state["alert_id"] for state in states],
@@ -65,7 +82,7 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
         phase_2_states = self.manager.get_wave_states()
 
         self.assertEqual(len(phase_2_states), 3)
-        self.assertEqual([state["target_game_second"] for state in phase_2_states], [1105, 1165, 1280])
+        self.assertEqual([state["target_game_second"] for state in phase_2_states], [1125, 1185, 1305])
         self.assertEqual([state["army_strength"] for state in phase_2_states], ["t1", "t2", "t2"])
 
         self.manager.reset()
@@ -73,18 +90,18 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
         phase_3_states = self.manager.get_wave_states()
 
         self.assertEqual(len(phase_3_states), 3)
-        self.assertEqual([state["target_game_second"] for state in phase_3_states], [2135, 2195, 2250])
+        self.assertEqual([state["target_game_second"] for state in phase_3_states], [2155, 2215, 2275])
         self.assertEqual([state["army_strength"] for state in phase_3_states], ["t3", "t3", "t3"])
 
     def test_alert_starts_fixed_thirty_seconds_before_target(self):
         config.MAP_ALERT_SECONDS = 45
         self.manager.on_phase_started(1, 0)
 
-        self.manager.update(149, True)
+        self.manager.update(157, True)
         self.assertEqual(self.toast_manager.show_calls, [])
         self.assertEqual(self.manager.get_wave_states()[0]["status"], "pending")
 
-        self.manager.update(150, True)
+        self.manager.update(158, True)
 
         self.assertEqual(len(self.toast_manager.show_calls), 1)
         self.assertEqual(
@@ -92,7 +109,7 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
             (
                 "cradle_of_death_phase_1_wave_1",
                 30,
-                "30秒后  03:00\t偷车波次\tt1",
+                "30秒后  03:08\t偷车波次\tt1",
                 True,
                 "Default.mp3",
                 None,
@@ -101,9 +118,9 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
         self.assertEqual(self.manager.get_wave_states()[0]["status"], "alerting")
 
     def test_every_wave_and_attention_unit(self):
-        table = {1: [(180, "t1"), (300, "t1")],
-                 2: [(105, "t1"), (165, "t2"), (280, "t2")],
-                 3: [(135, "t3"), (195, "t3"), (250, "t3")]}
+        table = {1: [(188, "t1"), (308, "t1")],
+                 2: [(125, "t1"), (185, "t2"), (305, "t2")],
+                 3: [(155, "t3"), (215, "t3"), (275, "t3")]}
         for race, units in [(None, {}), ("Protoss", {"t3": "航母"}),
                             ("Terran", {"t2": "凤凰", "t3": "雷神"}),
                             ("Zerg", {"t2": "辊机", "t3": "雷兽"})]:
@@ -121,9 +138,9 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
 
     def test_wave_completes_and_removes_toast_at_target_time(self):
         self.manager.on_phase_started(1, 0)
-        self.manager.update(150, True)
+        self.manager.update(158, True)
 
-        self.manager.update(180, True)
+        self.manager.update(188, True)
 
         self.assertEqual(self.manager.get_wave_states()[0]["status"], "completed")
         self.assertNotIn("cradle_of_death_phase_1_wave_1", self.toast_manager.active_alerts)
@@ -131,7 +148,7 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
 
     def test_next_phase_cancels_remaining_old_pending_waves(self):
         self.manager.on_phase_started(1, 0)
-        self.manager.update(180, True)
+        self.manager.update(188, True)
 
         self.manager.on_phase_started(2, 200)
         states = self.manager.get_wave_states()
@@ -143,7 +160,7 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
 
     def test_next_phase_immediately_removes_alerting_old_toast(self):
         self.manager.on_phase_started(1, 0)
-        self.manager.update(150, True)
+        self.manager.update(158, True)
 
         self.manager.on_phase_started(2, 160)
         states = self.manager.get_wave_states()
@@ -165,15 +182,15 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
     def test_repeated_update_for_same_game_second_does_not_reprocess(self):
         self.manager.on_phase_started(1, 0)
 
-        self.manager.update(150, True)
-        self.manager.update(150, True)
+        self.manager.update(158, True)
+        self.manager.update(158, True)
 
         self.assertEqual(len(self.toast_manager.show_calls), 1)
         self.assertEqual(self.toast_manager.show_calls[0][1], config.MAP_ALERT_SECONDS)
 
     def test_reset_clears_state_and_toasts(self):
         self.manager.on_phase_started(1, 0)
-        self.manager.update(150, True)
+        self.manager.update(158, True)
 
         self.manager.reset()
 
@@ -183,7 +200,7 @@ class CradleOfDeathWaveManagerTest(unittest.TestCase):
 
     def test_clear_all_alerts_removes_toasts_without_clearing_states(self):
         self.manager.on_phase_started(1, 0)
-        self.manager.update(150, True)
+        self.manager.update(158, True)
 
         self.manager.clear_all_alerts()
 

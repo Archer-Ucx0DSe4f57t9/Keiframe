@@ -30,6 +30,9 @@ def stop_cradle_of_death(window):
         if state.cradle_capture is handler:
             state.cradle_capture = None
     window.cradle_handler = None
+    if not getattr(window, "is_map_Malwarfare", False) and hasattr(window, "countdown_label"):
+        window.countdown_label.hide()
+        window.countdown_label.setText("")
     handler.shutdown()
 
 
@@ -58,7 +61,7 @@ def update_cradle_of_death(window):
         window.cradle_handler = handler
         with state.screenshot_lock:
             state.cradle_capture = handler
-    handler.update(int(state.game_time), state.enemy_race)
+    return handler.update(int(state.game_time), state.enemy_race)
 
 
 def create_malwarfare_handler(game_state):
@@ -252,8 +255,9 @@ def handle_map_selection(window, map_name):
         
         event_width_factor, army_width_factor = get_event_and_army_column_width_factor(map_name)
 
-        window.countdown_label.hide()
-        window.countdown_label.setText("")
+        if map_name != "死亡摇篮" or getattr(window, "cradle_handler", None) is None:
+            window.countdown_label.hide()
+            window.countdown_label.setText("")
         apply_standard_map_table_columns(window.table_area, event_width_factor, army_width_factor)
 
     # 处理地图版本按钮组的显示 (原有的版本检测逻辑)

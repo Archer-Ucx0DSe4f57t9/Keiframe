@@ -100,6 +100,17 @@ class CradleOfDeathWaveManager:
                     "Default.mp3",
                 )
 
+    def get_next_wave_remaining_seconds(self, current_game_second):
+        """Return the time to the next active wave, including the pre-Toast interval."""
+        now = int(current_game_second)
+        return min((
+            wave.target_game_second - now
+            for wave in self._wave_states
+            if wave.phase == self._current_phase
+            and wave.status in (self.STATUS_PENDING, self.STATUS_ALERTING)
+            and wave.target_game_second > now
+        ), default=None)
+
     def reset(self):
         self.clear_all_alerts()
         self._wave_states.clear()
