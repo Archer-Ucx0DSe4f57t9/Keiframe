@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (
     QLabel, QLineEdit, QSpinBox, QDoubleSpinBox,
     QCheckBox, QPushButton, QColorDialog, QMessageBox,
     QFormLayout, QScrollArea, QDialog, QComboBox, QGroupBox,
-    QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog,
+    QTableWidget, QTableWidgetItem, QHeaderView,
     QFrame, QProxyStyle, QStyle, QApplication
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QPoint, QRect, QSize
@@ -28,6 +28,7 @@ from src.settings_window.widgets import (
     HotkeyInput, ColorInput,
     ThemedComboBox, ThemedSpinBox, ThemedDoubleSpinBox
 )
+from src.settings_window.excel_dialogs import CONFIG_LABELS, choose_excel, excel_message
 from src.settings_window.title_bar import AeroTitleBar
 from src.settings_window.theme import build_settings_qss
 from src.settings_window.dpi_scaling import (
@@ -756,35 +757,31 @@ class SettingsWindow(QDialog):
 
     def on_import_excel(self, config_type):
         """导入 Excel 配置，调用 SettingsHandler 进行验证和处理"""
-        reply = QMessageBox.warning(
-            self, "确认导入",
-            "导入 Excel 将会【完全覆盖】并【删除】数据库中对应地图/因子的现有配置！\n"
-            "建议仅在批量迁移数据时使用导入功能。\n\n是否继续？",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
-        )
-        if reply == QMessageBox.No:
+        if not excel_message(
+            self, f"确认导入{CONFIG_LABELS[config_type]}",
+            "Excel 中列出的地图或突变因子将被覆盖，未列出的项目保持不变。\n"
+            "建议先导出备份。是否继续？", confirm=True,
+        ):
             return
 
-        path, _ = QFileDialog.getOpenFileName(self, "选择 Excel 文件", "", "Excel Files (*.xlsx)")
+        path = choose_excel(self, config_type)
         if not path:
             return
 
         success, result = self.data_handler.validate_and_import(path, config_type)
 
         if success:
-            QMessageBox.information(self, "导入成功", result)
+            excel_message(self, "导入成功", result)
         else:
             error_msg = "\n".join(result[:15])
             if len(result) > 15:
                 error_msg += f"\n... 以及其他 {len(result) - 15} 个错误"
 
-            QMessageBox.warning(self, "导入校验失败", f"发现数据问题，请修正：\n\n{error_msg}")
+            excel_message(self, "导入校验失败", f"发现数据问题，请修正：\n\n{error_msg}")
 
     def on_export_data(self, config_type):
         """将数据库中的配置导出为 Excel"""
-        path, _ = QFileDialog.getSaveFileName(
-            self, "选择保存位置", f"export_{config_type}.xlsx", "Excel Files (*.xlsx)"
-        )
+        path = choose_excel(self, config_type, save=True)
         if not path:
             return
 
@@ -792,13 +789,13 @@ class SettingsWindow(QDialog):
             all_data = self.data_handler.get_all_configs_for_export(config_type)
 
             if not all_data:
-                QMessageBox.warning(self, "警告", "数据库中没有找到任何可导出的数据。")
+                excel_message(self, "警告", "数据库中没有找到任何可导出的数据。")
                 return
 
             ExcelUtil.export_configs(all_data, path, config_type)
-            QMessageBox.information(self, "成功", f"数据已成功导出至: {path}")
+            excel_message(self, "导出成功", f"数据已成功导出至：{path}")
         except Exception as e:
-            QMessageBox.critical(self, "错误", f"导出失败: {str(e)}")
+            excel_message(self, "导出失败", f"导出失败：{str(e)}")
 
     def on_save(self):
         """保存配置：修复了数据分流顺序以及窗口驻留逻辑"""

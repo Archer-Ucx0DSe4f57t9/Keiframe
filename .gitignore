@@ -62,3 +62,4 @@ settings.json
 !/tests/test_cradle_of_death_*.py
 !/tests/test_control_window.py
 !/tests/test_toolbar_logo.py
+!/tests/test_settings_excel_dialogs.py

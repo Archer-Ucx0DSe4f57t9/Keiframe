@@ -45,7 +45,7 @@ flowchart LR
 2. 在导入主要 PyQt UI 模块之前配置 Windows DPI awareness 与 Qt 固定物理像素环境变量。
 3. 设置 Qt 的高 DPI、原生对话框和原生控件相关属性。
 4. 先确定唯一的可写日志路径并完成超限轮换，再打开日志处理器；默认位置不可写时使用 LOCALAPPDATA，文件日志完全不可用时仍继续加载主 UI 字体并创建 `QApplication`。
-5. 创建 `TimerWindow`；窗口先保存普通组合对象 `AppRuntime`，再由它启动装配；装配时只尝试一次加载可选的 OpenCV DNN PP-OCRv5 addon。
+5. 创建 `TimerWindow`；窗口先保存普通组合对象 `AppRuntime`，再由它启动装配；启用敌方组成识别时只尝试一次加载 OpenCV DNN PP-OCRv5 资源。
 6. `AppRuntime` 打开地图和突变数据库连接，加载 `settings.json` 覆盖配置。
 7. `AppRuntime` 按原顺序装配 UI、Toast、地图分支解析器、识别器、倒计时、神器和补给提醒，组件仍保存为 `TimerWindow` 属性并沿用原 Qt parent。
 8. 注册全局快捷键、创建托盘与控制窗。
@@ -107,7 +107,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 
 - 在原启动阶段按用户总开关装配可选的敌方组成 OCR provider、matcher、recognizer 和 scheduler；启动时关闭不会加载 OCR model。
 - 集中处理运行时启停：关闭时 reset、从共享 perception loop 卸载 scheduler 并隐藏 notifier，重开时复用已有 provider 或按需首次初始化；已确认的 `GlobalState.enemy_composition` 不因设置切换而清空。
-- 过滤敌方组成的 feature disabled、stale generation、addon disabled、已确认、过期和退出阶段事件，再同步转发给主线程 notifier。
+- 过滤敌方组成的 feature disabled、stale generation、OCR unavailable、已确认、过期和退出阶段事件，再同步转发给主线程 notifier。
 - 按原顺序协调敌方种族、当前地图重载、已有突变状态与新突变结果。
 - 不拥有 Qt 信号、线程或定时器；`enemy_composition_*` 实例仍由 `TimerWindow` 持有，识别器启停、新局重置与退出清理由 `AppRuntime` 按原生命周期驱动。
 
@@ -197,7 +197,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 - `enemy_composition_recognizer.py`：在共享截图上检测敌方组成 tooltip，收集标题 crop 并通过 OCR/匹配确认 canonical English 名称；由 `RecognitionController` 在 `AppRuntime` 保留的原启动点装配，并由 `EnemyCompositionScheduler` 接入已有视觉识别循环。
 - `enemy_composition_catalog.py`：生产使用的 19 条 canonical English、已验证中文名、种族和 aliases 的唯一来源。
 - `enemy_composition_unit_advisor.py`：启动时一次性读取 `resources/enemy_comps/*.csv`，为英文/中文组成名建立同一份 t1~t7 注意单位 lookup；只消费确认后的状态，不参与 OCR，并在总开关关闭时统一返回无增强结果。
-- `ppocr_opencv_provider.py`：使用本地 addon 中的 PP-OCRv5 recognition model，通过 OpenCV DNN 在进程内只初始化一次；缺少 model/dict 时只禁用敌方组成识别。
+- `ppocr_opencv_provider.py`：使用主发布目录 `resources/ocr/ppocrv5/` 中的 PP-OCRv5 recognition model，通过 OpenCV DNN 在进程内只初始化一次；缺少 model/dict 时只禁用敌方组成识别。
 - `ocr_provider.py`：提供与识别器解耦的 OCRProvider 接口；其中的 RapidOCR provider 和 Tesseract provider 仅用于 benchmark、开发测试和回归比较，不进入生产装配。
 - `white_supply_recognizer.py`：从白色 UI 数字读取当前/最大补给。截图服务在缩放前复制三档尺寸的原生人口裁片，并在同一把 `screenshot_lock` 下与标准截图更新。`SupplyNotifier` 释放锁后将中文裁片传给 V3 字形质心模型。英文从标准帧读取并使用原有滑窗模板。
 - `minimap_red_dot_detector.py`：对小地图局部区域进行多帧红点跟踪与评分。

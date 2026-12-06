@@ -86,8 +86,8 @@ a = Analysis(
         os.path.join(pro_root, 'python', 'Lib', 'site-packages')
     ],
     binaries=[],
-    # PP-OCRv5 remains an external addon. The small Malwarfare frozen runtime
-    # bundle is embedded because its public API uses module-relative defaults.
+    # The release script copies PP-OCRv5 resources beside the exe. The small
+    # Malwarfare frozen runtime bundle uses module-relative defaults here.
     datas=malwarfare_runtime_datas,
     hiddenimports=[
         'PyQt5.sip',

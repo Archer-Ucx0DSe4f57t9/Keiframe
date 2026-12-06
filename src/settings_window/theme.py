@@ -9,6 +9,34 @@ def build_settings_qss(font_px=12):
         background: transparent;
     }}
 
+    QDialog#excelDialog, QDialog#excelDialog QMessageBox,
+    QDialog#excelDialog QMenu {{
+        background-color: #17191e;
+        border: 1px solid #414754;
+    }}
+
+    QDialog#excelDialog QPlainTextEdit, QDialog#excelDialog QAbstractItemView {{
+        background-color: #202228;
+        alternate-background-color: #292c34;
+        border: 1px solid #414754;
+        border-radius: 5px;
+        selection-background-color: #375989;
+        selection-color: white;
+    }}
+
+    QDialog#excelDialog QToolButton {{
+        background-color: #343945;
+        border: 1px solid #484f5d;
+        border-radius: 4px;
+        padding: 4px;
+    }}
+
+    QDialog#excelDialog QToolButton:hover,
+    QDialog#excelDialog QToolButton:checked,
+    QDialog#excelDialog QMenu::item:selected {{
+        background-color: #375989;
+    }}
+
     QFrame#windowFrame {{
         background-color: rgba(8, 8, 8, 138);
         border: 1px solid rgba(255, 255, 255, 26);

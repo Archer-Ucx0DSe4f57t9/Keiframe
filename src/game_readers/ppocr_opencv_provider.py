@@ -1,7 +1,7 @@
 """OpenCV DNN PP-OCRv5 recognition-only provider.
 
 This module is intentionally independent from RapidOCR and ONNX Runtime. It
-is the production adapter for the optional PP-OCRv5 recognition addon.
+is the production adapter for the bundled PP-OCRv5 recognition resources.
 
 The image normalization and CTC decoding below mirror the implementations
 installed with RapidOCR 3.9.2:

@@ -62,7 +62,7 @@ class SupplyNotifier:
     SUPPLY_ALERT_TEXT = "建造补给"
     SUPPLY_ALERT_COLOR_ONE = "rgb(255,255,255)"
     SUPPLY_ALERT_COLOR_TWO = "rgb(255,60,60)"
-    SUPPLY_ALERT_SOUND = "Default.mp3"
+    SUPPLY_ALERT_SOUND = "需要更多的补给单位.wav"
 
     # ===== 显示位置 =====
     SUPPLY_ALERT_OFFSET_X = 1800

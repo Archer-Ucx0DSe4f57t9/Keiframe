@@ -5,8 +5,9 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
                              QLabel, QLineEdit, QSpinBox, QDoubleSpinBox, 
                              QCheckBox, QPushButton, QColorDialog, QMessageBox, 
                              QFormLayout, QScrollArea, QDialog, QComboBox, QGroupBox,
-                             QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog)
+                             QTableWidget, QTableWidgetItem, QHeaderView)
 from src import config
+from src.settings_window.excel_dialogs import CONFIG_LABELS
 from src.settings_window.widgets import ColorInput, ThemedSpinBox, ThemedDoubleSpinBox
     # --- TABS ---
 class SettingsTabsBuilder:
@@ -288,7 +289,7 @@ class SettingsTabsBuilder:
         io_layout = QVBoxLayout(io_gb)
 
         hint_label = SettingsTabsBuilder._create_hint_label(
-            "注意：导入 Excel 会直接覆盖数据库对应类型的全部旧数据（excel无记录则删除）。\n"
+            "注意：导入会覆盖 Excel 中列出的地图或突变因子的全部旧记录，未列出的项目保持不变。\n"
             "建议：若仅微调数据，请优先使用下方的“在线编辑”功能。\n"
             "建议提前备份resources/db内的map.db或者mutators.db文件，以防误操作导致数据丢失。"
         )
@@ -296,7 +297,7 @@ class SettingsTabsBuilder:
         io_layout.addWidget(hint_label)
 
         btn_container = QHBoxLayout()
-        for t, label in [('map', '地图配置'), ('mutator', '突变因子')]:
+        for t, label in CONFIG_LABELS.items():
             btn_exp = QPushButton(f"导出{label}")
             btn_imp = QPushButton(f"导入{label}")
             btn_exp.clicked.connect(lambda _, x=t: parent.on_export_data(x))

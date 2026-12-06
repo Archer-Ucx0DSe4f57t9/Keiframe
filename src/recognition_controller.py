@@ -12,7 +12,7 @@ from src.map_handlers import map_loader
 
 
 def create_production_enemy_composition_ocr_provider(logger):
-    """Initialize the optional OpenCV DNN PP-OCRv5 backend once.
+    """Initialize the OpenCV DNN PP-OCRv5 backend once when enabled.
 
     Enemy Composition is optional at runtime: a missing dependency, model,
     dictionary, or failed OpenCV initialization must not prevent the rest of
@@ -25,7 +25,7 @@ def create_production_enemy_composition_ocr_provider(logger):
     except Exception as exc:  # Optional OCR must not break the main window.
         reason = str(exc) or type(exc).__name__
         logger.warning(
-            "Enemy Composition OCR addon unavailable: %s",
+            "Enemy Composition OCR unavailable: %s",
             reason,
         )
         return None
