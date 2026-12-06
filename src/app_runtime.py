@@ -27,6 +27,7 @@ from src.game_readers.mutator_and_enemy_race_recognizer import (
 from src.map_handlers import map_loader
 from src.map_handlers.map_variant_auto_resolver import MapVariantAutoResolver
 from src.memo_overlay import MemoOverlay
+from src.presentation_modules.sound_player import shared_sound_manager
 from src.presentation_modules.toast_manager import ToastManager
 from src.recognition_controller import RecognitionController
 from src.settings_window.settings_controller import SettingsController
@@ -241,6 +242,7 @@ class AppRuntime:
     def reset_game_info(self):
         window = self.window
 
+        shared_sound_manager.reset()
         map_loader.stop_cradle_of_death(window)
         window.logger.info("收到新游戏信号，正在重置识别器和游戏状态")
         if (
@@ -299,6 +301,7 @@ class AppRuntime:
 
         try:
             game_state_service.state.app_closing = True
+            shared_sound_manager.shutdown()
 
             if hasattr(window, "timer") and window.timer:
                 window.timer.stop()
@@ -376,6 +379,7 @@ class AppRuntime:
 
         try:
             # This exit path may still receive a queued game timer tick.
+            shared_sound_manager.shutdown()
             window._cradle_tracking_closed = True
             map_loader.stop_cradle_of_death(window)
             if hasattr(window, "toast_manager") and window.toast_manager:

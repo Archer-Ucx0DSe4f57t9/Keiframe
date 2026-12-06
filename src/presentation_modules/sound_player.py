@@ -1,32 +1,44 @@
-# sound_player.py
 import os
 import time
-import logging
+from collections import Counter, deque
+from functools import partial
+from threading import Lock
 from typing import List, Optional
 
+from PyQt5.QtCore import QObject, Qt, QUrl, pyqtSignal, pyqtSlot
+from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
 
-from PyQt5.QtCore import QObject, QUrl
-from PyQt5.QtMultimedia import QMediaPlayer, QMediaContent
 from src import config
 from src.utils.fileutil import get_resources_dir
+from src.utils.logging_util import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class SoundManager(QObject):
-    """
-    用 PyQt5.QtMultimedia.QMediaPlayer 播放音频（支持 mp3/ogg/wav，取决于 Qt 后端）。
-    - search_paths: 可选的音频搜索目录列表（会按顺序查找第一个匹配的文件）
-    - cooldown_seconds: 同名文件播放的冷却时间（默认 10s）
-    - volume: 0.0 - 1.0
-    """
+    """任意线程可提交请求，播放器和生命周期操作归 Qt 主线程。"""
+
+    _wake = pyqtSignal()
+    _finished = pyqtSignal(object, bool)
+
     def __init__(self, search_paths: Optional[List[str]] = None, parent=None):
         super().__init__(parent)
         self.cooldown_seconds = float(config.ALERT_SOUND_COOLDOWN)
         self.volume = float(min(config.ALERT_SOUND_VOLUME / 100, 1.0))
-        self._last_played = {}   # filename -> last play timestamp (float)
-        self._players = {}       # filename -> QMediaPlayer (cached)
         self.search_paths = list(search_paths) if search_paths else self._default_search_paths()
+        self._lock = Lock()
+        self._queue = deque()
+        self._pending = Counter()  # 包括已出队但尚未进入 PlayingState 的请求
+        self._last_played = {}
+        self._generation = 0
+        self._closed = False
+        self._player = None
+        self._active = None
+        self._started = False
+        self._connections = []
+        self._wake.connect(self._play_next, Qt.QueuedConnection)
+        # setMedia/play 也可能同步报错，等调用栈返回后再切换媒体。
+        self._finished.connect(self._finish, Qt.QueuedConnection)
 
     def _default_search_paths(self) -> List[str]:
         """
@@ -61,73 +73,121 @@ class SoundManager(QObject):
         return None
 
     def play(self, filename: str, force: bool = False) -> bool:
-        """
-        尝试播放 filename（可为 mp3）。如果同名文件在 cooldown 内已播放过，则返回 False（未播放）。
-        返回 True 表示已触发播放请求（非阻塞）。
-        """
+        """非阻塞提交。True 表示已入队，force 只绕过同名限制。"""
         if not filename:
             return False
-
-        now = time.time()
-        last = self._last_played.get(filename)
-        if not force and last is not None and (now - last) < self.cooldown_seconds:
-            # 在冷却期内，跳过播放
-            logger.debug("SoundManager: skipped '%s' (cooldown)", filename)
-            return False
+        with self._lock:
+            if self._closed:
+                return False
+            generation = self._generation
 
         path = self.find_sound_file(filename)
         if not path:
             logger.warning("SoundManager: sound file not found: %s", filename)
             return False
 
+        with self._lock:
+            if self._closed or generation != self._generation:
+                return False
+            if not force and self.cooldown_seconds > 0:
+                last = self._last_played.get(filename)
+                if self._pending[filename] or (
+                    last is not None and time.monotonic() - last < self.cooldown_seconds
+                ):
+                    return False
+            self._queue.append((filename, path))
+            self._pending[filename] += 1
+        self._wake.emit()
+        return True
+
+    @pyqtSlot()
+    def _play_next(self):
+        with self._lock:
+            if self._closed or self._active is not None or not self._queue:
+                return
+            # 每次入队创建的元组本身就是唯一标识，连续播放同名文件也能区分。
+            token = self._active = self._queue.popleft()
+            filename, path = token
+            self._started = False
+
         try:
-            player = self._players.get(filename)
-            if player is None:
-                player = QMediaPlayer(self)
-                # QMediaPlayer volume 是 0-100（整数）
-                try:
-                    player.setVolume(int(self.volume * 100))
-                except Exception:
-                    # 有些 Qt 版本/平台可能不同，容错处理
-                    pass
-
-                # 可选：当播放完成时我们可以选择清理播放器，也可以缓存以便重用
-                # player.mediaStatusChanged.connect(lambda status, fn=filename: self._on_media_status(status, fn))
-
-                self._players[filename] = player
-
-            # setMedia + play
-            # PyQt5 支持 QMediaContent(QUrl.fromLocalFile(path))
+            if self._player is None:
+                self._player = QMediaPlayer(self)
+                self._player.setVolume(int(self.volume * 100))
+            player = self._player
+            for signal, callback in (
+                (player.stateChanged, partial(self._on_state, token, filename)),
+                (player.mediaStatusChanged, partial(self._on_status, token, filename)),
+                (player.error, partial(self._on_error, token, filename)),
+            ):
+                signal.connect(callback)
+                self._connections.append((signal, callback))
             player.setMedia(QMediaContent(QUrl.fromLocalFile(path)))
             player.play()
+        except Exception:
+            logger.exception("SoundManager: failed to start %s", filename)
+            self._finished.emit(token, True)
 
-            self._last_played[filename] = now
-            logger.debug("SoundManager: playing '%s' -> %s", filename, path)
-            return True
-        except Exception as e:
-            logger.exception("SoundManager: failed to play %s: %s", filename, e)
-            return False
+    def _on_state(self, token, filename, state):
+        if token is self._active and not self._started and state == QMediaPlayer.PlayingState:
+            self._started = True
+            with self._lock:
+                self._pending[filename] -= 1
+                self._last_played[filename] = time.monotonic()
+            logger.debug("SoundManager: playing %s", filename)
 
-    '''
-    临时没用
-    def _on_media_status(self, status, filename):
-        # 目前我们不做主动清理；如果希望在播放完成后释放内存可在此实现
-        from PyQt5.QtMultimedia import QMediaPlayer
+    def _on_status(self, token, filename, status):
         if status == QMediaPlayer.EndOfMedia:
-            # 如果不想缓存播放器，可以停止并删除：
-            # p = self._players.pop(filename, None)
-            # if p: p.stop(); p.deleteLater()
-            pass
-    '''
-    # 可选：手动清理缓存播放器
-    def clear_cache(self):
-        for p in list(self._players.values()):
+            self._finished.emit(token, False)
+        elif status == QMediaPlayer.InvalidMedia:
+            self._on_error(token, filename, status)
+
+    def _on_error(self, token, filename, error):
+        if token is self._active:
+            logger.warning("SoundManager: playback failed for %s (%s)", filename, error)
+            self._finished.emit(token, True)
+
+    @pyqtSlot(object, bool)
+    def _finish(self, token, failed):
+        if token is not self._active:
+            return
+        if not self._started:
+            with self._lock:
+                filename, _ = token
+                self._pending[filename] -= 1
+        self._release_current(dispose=failed)
+        self._play_next()
+
+    def _release_current(self, dispose):
+        self._active = None
+        for signal, callback in self._connections:
+            signal.disconnect(callback)
+        self._connections.clear()
+        if dispose and self._player is not None:
+            player, self._player = self._player, None
             try:
-                p.stop()
-                p.deleteLater()
+                player.stop()
             except Exception:
-                pass
-        self._players.clear()
-        self._last_played.clear()
+                logger.exception("SoundManager: failed to stop player")
+            player.deleteLater()
+
+    def _clear(self, closing):
+        with self._lock:
+            self._closed |= closing
+            self._generation += 1
+            self._queue.clear()
+            self._pending.clear()
+            self._last_played.clear()
+        self._release_current(dispose=True)
+
+    def reset(self):
+        self._clear(closing=False)
+
+    def shutdown(self):
+        self._clear(closing=True)
+
+    def clear_cache(self):
+        self.reset()
+
 
 shared_sound_manager = SoundManager()

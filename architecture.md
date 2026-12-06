@@ -221,7 +221,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 
 - `toast_manager.py`：维护地图事件 Toast 的创建、更新和清除。
 - `message_presenter.py`：渲染带描边文字并相对 SC2 窗口定位。
-- `sound_player.py`：查找、缓存和播放提醒音频，执行同名音频冷却。
+- `sound_player.py`：各线程通过共享 `SoundManager.play()` 提交请求，返回值表示是否入队。Qt 主线程用单个 `QMediaPlayer` 按入队顺序串行播放，结束或失败后继续下一条。启用冷却时同名待播去重，从进入 `PlayingState` 起计算冷却。`force=True` 跳过同名限制但仍排队。局内换图和分支切换保留队列，积压可能导致语音晚于文字提醒。
 
 `memo_overlay.py` 负责地图笔记图片覆盖层，支持临时淡出和持续显示。
 
@@ -341,6 +341,7 @@ SC2 客户端区原生 BGR 帧
 ### 新局或离局
 
 - 后台服务发出 `reset_game_info`。
+- 调用 `shared_sound_manager.reset()` 停播并清空队列和冷却记录，忽略旧播放回调。
 - 清除识别确认、倒计时、提醒和地图分支状态。
 - 清除地图 Toast 与突变提醒 manager 的 warning 闪烁状态和定时器。
 - 清除敌方组成识别器及 `GlobalState.enemy_composition`。
@@ -349,7 +350,7 @@ SC2 客户端区原生 BGR 帧
 
 ### 应用退出
 
-生命周期仍保留两条既有关闭路径：
+两条关闭路径均调用 `shared_sound_manager.shutdown()` 停播、释放播放器并拒绝新请求。
 
 - 托盘或菜单调用 `TimerWindow.safe_exit()`，同步委托 `AppRuntime.safe_exit()`。该路径使用 `_safe_exiting` 防重入，设置 `state.app_closing`，停止主 timer，并按原顺序清理 Toast、manager、地图 handler、识别器、notifier、倒计时、热键、托盘和控制窗，关闭数据库后调用 `QApplication.quit()`；中途异常会停止后续清理并恢复 `_safe_exiting`。
 - 窗口关闭事件调用 `AppRuntime.cleanup_on_close()`，随后无论清理是否失败都进入父类 `closeEvent`。该路径保留可选 `global_listener` 清理，但不新增 `app_closing`、主 timer 停止、倒计时/托盘/控制窗/数据库清理或 `QApplication.quit()`。
