@@ -1,4 +1,4 @@
-"""Windows 底栏控件回归测试，不启动游戏服务、数据库或全局键盘监听。"""
+"""Windows 主窗口控件回归测试，不启动游戏服务、数据库或全局键盘监听。"""
 import ctypes
 import os
 import runpy
@@ -15,7 +15,8 @@ if "PyQt5.QtWidgets" not in sys.modules:
 
 import win32con
 import win32gui
-from PyQt5.QtCore import QPoint, QSize, Qt
+from PyQt5.QtCore import QEvent, QPoint, QSize, Qt
+from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QMainWindow, QTabWidget, QWidget
 
@@ -35,8 +36,14 @@ class ToolbarWindow(TimerWindow):
         self.lock_signal.connect(self.process_lock_logic)
         ui_setup.setup_window_style(self)
         ui_setup.setup_main_container(self)
+        self.current_time = "03:25"
+        ui_setup.setup_time_labels(self)
+        ui_setup.setup_map_version_group(self)
+        self.maps_db = Mock()
+        with patch.object(ui_setup, "get_all_map_names", return_value=[]):
+            ui_setup.setup_search_and_combo_box_and_drag_icon(self)
         self.table_area = QWidget(self.main_container)
-        self.table_area.setGeometry(0, 0, 200, 70)
+        self.table_area.setGeometry(0, 65, 200, 70)
         ui_setup.setup_bottom_buttons(self)
         self.move(120, 120)
         self.show()
@@ -136,10 +143,11 @@ class ControlWindowTests(unittest.TestCase):
         w, c = self.window, self.control
         self.assertTrue(c.isWindow())
         self.assertEqual(win32gui.GetWindow(int(c.winId()), win32con.GW_OWNER), int(w.winId()))
-        self.assertEqual(c.size(), QSize(27, 27))
+        self.assertEqual(c.size(), QSize(27, 30))
         self.assertEqual(c.button.iconSize(), QSize(18, 18))
-        self.assertLess(w.lock_anchor.geometry().right(), w.memo_btn.x())
-        for widget in (w, w.bottom_button_area):
+        self.assertGreater(w.lock_anchor.x(), w.main_menu_controller.menu_button.geometry().right())
+        self.assertEqual(w.lock_anchor.y(), w.combo_box.y())
+        for widget in (w, w.main_container):
             widget.move(widget.pos() + QPoint(7, 2))
             self.app.processEvents()
             self.assertEqual(c.pos(), w.lock_anchor.mapToGlobal(QPoint()))
@@ -160,10 +168,35 @@ class ControlWindowTests(unittest.TestCase):
         w.close()
         self.assertFalse(c.isVisible())
 
+    def test_grip_drag_and_lock(self):
+        w = self.window
+        grip = w.drag_grip
+        self.assertFalse(grip.isVisible())
+        self.control.toggle_lock()
+        self.assertTrue(grip.isVisible())
+        self.assertEqual(grip.cursor().shape(), Qt.SizeAllCursor)
+        self.assertFalse(grip.geometry().intersects(w.map_version_group.geometry()))
+        self.assertFalse(grip.geometry().intersects(w.countdown_label.geometry()))
+        QTest.mousePress(grip, Qt.LeftButton, pos=QPoint(2, 2))
+        self.assertTrue(w.is_dragging)
+        before = w.pos()
+        target = QPoint(12, 8)
+        move = QMouseEvent(QEvent.MouseMove, target, grip.mapToGlobal(target),
+                           Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+        QApplication.sendEvent(grip, move)
+        self.assertEqual(w.pos(), before + QPoint(10, 6))
+        QTest.mouseRelease(grip, Qt.LeftButton)
+        self.assertFalse(w.is_dragging)
+        QTest.mousePress(w, Qt.LeftButton, pos=w.countdown_label.geometry().center())
+        self.assertFalse(w.is_dragging)
+        QTest.mouseRelease(w, Qt.LeftButton)
+        self.control.toggle_lock()
+        self.assertFalse(grip.isVisible())
+
     def test_drag_release_keeps_lock_visible(self):
         area = self.app.primaryScreen().availableGeometry()
         w = self.window
-        w.move(area.left() + 100, area.bottom() - 40)
+        w.move(area.left() + 100, area.bottom() - 10)
         self.app.processEvents()
         app_window_manager.keep_lock_on_screen(w, area.bottomLeft())
         self.app.processEvents()

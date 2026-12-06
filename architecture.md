@@ -82,7 +82,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 
 ### 4.1 进程与 UI 装配
 
-底栏首位的 `lock_anchor` 只负责布局。`ControlWindow` 是主窗口拥有的独立 `Qt.Tool` 顶层窗口，按占位控件的 `mapToGlobal()` 坐标定位，随主窗口移动和显隐。Windows 鼠标穿透只应用到主窗口，锁按钮始终可点击。`ControlWindow` 创建时读取 `START_LOCKED`（默认解锁），由 `AppRuntime` 同步主窗口的鼠标穿透状态。运行期间鼠标和全局快捷键统一由 `toggle_lock()` 切换，不回写启动偏好。保存启动偏好不改变当前锁定状态。
+主窗口右上角的 `lock_anchor` 只负责布局。`ControlWindow` 是主窗口拥有的独立 `Qt.Tool` 顶层窗口，按占位控件的 `mapToGlobal()` 坐标定位，随主窗口移动和显隐。Windows 鼠标穿透只应用到主窗口，锁按钮始终可点击。`ControlWindow` 创建时读取 `START_LOCKED`（默认解锁），由 `AppRuntime` 同步主窗口的鼠标穿透状态。运行期间鼠标和全局快捷键统一由 `toggle_lock()` 切换，不回写启动偏好。保存启动偏好不改变当前锁定状态。
 
 `src/main.py`
 
@@ -127,6 +127,8 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 
 - 创建主窗口控件、表格、菜单、按钮和布局。
 - `ui_setup.py` 还会创建 `MutatorManager`，因此它不只是纯布局文件。
+
+解锁时，`DragGrip` 在时间栏右端提供拖动热区，鼠标事件传递给主窗口。若空间不足以保留完整倒计时区域，点阵改放底栏右端并省略字标。
 
 底栏右端的 KeiFrame 字标从 `resources/icons/keiframe.png` 原尺寸加载，不接收鼠标事件。创建底栏时若按钮右侧空间不足或图片不可用，则省略字标。
 

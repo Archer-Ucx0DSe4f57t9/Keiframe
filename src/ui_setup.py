@@ -21,6 +21,7 @@ from src.ui.main_window_layout import (
     get_control_font_size,
     get_top_layout_metrics,
 )
+from src.ui.drag_grip import DragGrip
 from src.ui.main_window_menu import MainWindowMenuController
 
 # 辅助函数 1: 设置窗口样式
@@ -290,28 +291,12 @@ def setup_search_and_combo_box_and_drag_icon(window):
         metrics['menu_icon_size'],
     )
 
-    ####################
-    #拖拽图标相关
-    window.drag_icon_label = QLabel(window.main_container)
-    icon_size = min(metrics['drag_width'], metrics['height'])
-    window.drag_icon_label.setGeometry(
-        metrics['drag_x'],
-        3,
-        metrics['drag_width'],
-        metrics['height'],
+    window.lock_anchor = QWidget(window.main_container)
+    window.lock_anchor.setGeometry(
+        metrics['lock_x'], metrics['top_y'], metrics['lock_width'], metrics['height']
     )
-    window.drag_icon_label.setAlignment(Qt.AlignCenter)
+    window.lock_anchor.setAttribute(Qt.WA_TransparentForMouseEvents)
 
-    # 加载图片并保持比例
-    icon_path = os.path.join(get_resources_dir('icons'), 'drag_cursor.png')
-    if os.path.exists(icon_path):
-        pixmap = QPixmap(icon_path).scaled(icon_size, icon_size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        window.drag_icon_label.setPixmap(pixmap)
-
-    # 核心：设置鼠标穿透
-    window.drag_icon_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-    window.drag_icon_label.setStyleSheet("background: transparent;")
-    
 # 辅助函数 7: 创建突变和指挥官替换区域
 def setup_mutator_ui(window):
     """创建突变管理器和指挥官替换按钮"""
@@ -387,23 +372,23 @@ def setup_bottom_buttons(window):
 
     # --- 4. 依次添加按钮 ---
     
-    window.lock_anchor = QWidget(window.bottom_button_area)
-    window.lock_anchor.setFixedSize(BTN_SIZE, BTN_SIZE)
-    window.lock_anchor.setAttribute(Qt.WA_TransparentForMouseEvents)
-    layout.addWidget(window.lock_anchor)
-
-    separator = QWidget(window.bottom_button_area)
-    separator.setFixedSize(1, 17)
-    separator.setStyleSheet("background-color: rgba(200, 200, 200, 80);")
-    layout.addWidget(separator, 0, Qt.AlignVCenter)
-
     window.memo_btn = add_icon_button("📝", "笔记本")
     window.countdown_btn = add_icon_button("⏰", "自定义倒计时")
+
+    # 时间栏保留完整的倒计时和版本按钮区域，过窄时改用底栏右端。
+    window.drag_grip = DragGrip(window.main_container)
+    grip = window.drag_grip
+    grip_x = window.bottom_button_area.width() - grip.width() - 2
+    in_time_row = grip_x > window.countdown_label.geometry().right()
+    grip_y = window.countdown_label.geometry().center().y() + 1 if in_time_row else (
+        window.bottom_button_area.geometry().center().y()
+    )
+    grip.move(grip_x, grip_y - grip.height() // 2)
 
     # 底栏按配置一次性定宽。预留全部按钮和间距，窄窗口不显示字标。
     logo = QPixmap(os.path.join(get_resources_dir("icons"), "keiframe.png"))
     required_width = layout.minimumSize().width() + layout.spacing() + logo.width()
-    if not logo.isNull() and required_width <= window.bottom_button_area.width():
+    if in_time_row and not logo.isNull() and required_width <= window.bottom_button_area.width():
         layout.setAlignment(Qt.AlignVCenter)
         layout.addStretch()
         label = QLabel(window.bottom_button_area)
@@ -425,7 +410,7 @@ def setup_bottom_buttons(window):
     final_height = window.bottom_button_area.geometry().bottom() + 5
     window.main_container.setFixedHeight(final_height)
     window.setFixedHeight(window.main_container.height())
-    # 初始定位用的是临时高度，底栏确定后避免锁开关落在任务栏下方。
+    # 初始定位用的是临时高度，底栏确定后避免底栏落在任务栏下方。
     available = QApplication.primaryScreen().availableGeometry()
     if window.y() + final_height > available.bottom() + 1:
         window.move(window.x(), max(available.top(), available.bottom() + 1 - final_height))

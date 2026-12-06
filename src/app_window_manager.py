@@ -5,7 +5,6 @@ from ctypes import wintypes
 import win32con # 需要在环境中安装 pypiwin32 库
 from PyQt5.QtCore import Qt, QRect, QPoint
 from PyQt5.QtWidgets import QApplication
-from src import config
 
 
 
@@ -44,68 +43,18 @@ def keep_lock_on_screen(window, release_pos):
 # 辅助函数 3: 鼠标按下事件处理
 def mousePressEvent_handler(window, event):
     """鼠标按下事件，用于实现窗口拖动 (原 TimerWindow.mousePressEvent)"""
-    # 检查窗口是否处于可点击状态（非锁定状态）
-    is_clickable = not window.testAttribute(Qt.WA_TransparentForMouseEvents)
-    pos = event.pos()
-    if hasattr(window, 'drag_icon_label'):
-        DRAG_AREA = window.drag_icon_label.geometry().adjusted(-2, -3, 2, 3)
-    else:
-        icon_size = 25
-        drag_x = config.MAIN_WINDOW_WIDTH - icon_size - 5
-        DRAG_AREA = QRect(drag_x, 0, 35, 35)
-
-    if hasattr(window, 'search_box'):
-        SEARCH_BOX_AREA = window.search_box.geometry()
-    else:
-        SEARCH_BOX_AREA = QRect(10, 5, 50, 30)
-    
-    if event.button() != Qt.LeftButton:
+    grip = window.drag_grip
+    if event.button() != Qt.LeftButton or not grip.isVisible() or not grip.rect().contains(
+        grip.mapFrom(window, event.pos())
+    ):
         event.ignore()
         return
-    
-    if is_clickable:  # 窗口可点击时
-        if DRAG_AREA.contains(pos):
-            window.drag_position = event.globalPos() - window.frameGeometry().topLeft()
-            window.is_dragging = True
-            event.accept()
 
-    else:
-        if window.ctrl_pressed and False:#临时弃置，不使用
+    window.drag_position = event.globalPos() - window.frameGeometry().topLeft()
+    window.is_dragging = True
+    grip.update()
+    event.accept()
 
-            if DRAG_AREA.contains(pos):
-                
-                # 临时禁用事件穿透，确保后续的 mouseMoveEvent 能被接收！
-                window.setAttribute(Qt.WA_TransparentForMouseEvents, False)
-                window.is_temp_unlocked = True # 使用临时解锁标志
-                
-                window.drag_position = event.globalPos() - window.frameGeometry().topLeft()
-                window.is_dragging = True
-                event.accept()
-
-            elif SEARCH_BOX_AREA.contains(pos):
-                # 临时禁用事件穿透
-                window.setAttribute(Qt.WA_TransparentForMouseEvents, False)
-                
-                # 允许当前事件被接受，让搜索框接收到点击和焦点
-                event.accept()
-                
-                # 延迟恢复事件穿透属性
-                # QTimer.singleShot(100, lambda: window.setAttribute(Qt.WA_TransparentForMouseEvents, True))
-                # ⚠️ 注意：直接恢复会导致用户输入一个字符后就无法继续输入。
-                #     我们必须在 mouseReleaseEvent 或用户失去焦点时恢复。
-                
-                # 临时启用鼠标事件，并让 TimerWindow 知道这次是临时启用
-                window.is_temp_unlocked = True 
-                
-                # 确保搜索框获得焦点
-                window.search_box.setFocus()
-                
-                # 退出函数
-                return
-            else:
-                event.ignore()
-        else:
-            event.ignore()
 
 # 辅助函数 4: 鼠标移动事件处理
 def mouseMoveEvent_handler(window, event):
@@ -121,6 +70,7 @@ def mouseReleaseEvent_handler(window, event):
         if getattr(window, "is_dragging", False):
             keep_lock_on_screen(window, event.globalPos())
         window.is_dragging = False
+        window.drag_grip.update()
         event.accept()
 
     if hasattr(window, 'is_temp_unlocked') and window.is_temp_unlocked:
@@ -187,6 +137,10 @@ def on_control_state_changed(window, unlocked):
             window.setAttribute(Qt.WA_TransparentForMouseEvents, False)
 
         window.show()
+
+    if not unlocked:
+        window.is_dragging = False
+    window.drag_grip.setVisible(unlocked)
 
     # 更新突变按钮的状态
     if hasattr(window, 'mutator_manager'):

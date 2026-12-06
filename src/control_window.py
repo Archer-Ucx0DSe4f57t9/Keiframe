@@ -9,7 +9,7 @@ from src.utils.fileutil import get_resources_dir
 
 
 class ControlWindow(QWidget):
-    """由主窗口拥有、独立接收鼠标事件的底栏锁开关。"""
+    """由主窗口拥有、独立接收鼠标事件的右上角锁开关。"""
 
     state_changed = pyqtSignal(bool)  # True 表示主窗口可点击
 
@@ -30,7 +30,7 @@ class ControlWindow(QWidget):
         self.button.clicked.connect(self.toggle_lock)
         self.update_icon()
 
-        for widget in (window.main_container, window.bottom_button_area, window.lock_anchor):
+        for widget in (window.main_container, window.lock_anchor):
             widget.installEventFilter(self)
 
     def _colored_icon(self, filename, color):

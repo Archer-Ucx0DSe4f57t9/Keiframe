@@ -28,7 +28,7 @@ def get_top_layout_metrics(width=None, logger=None):
 
     search_width = max(44, min(90, round(width * 0.20)))
     menu_width = clamp(round(width * 0.112), 26, 34)
-    drag_width = max(24, min(32, round(width * 0.10)))
+    lock_width = 27
 
     combo_width = (
         width
@@ -36,7 +36,7 @@ def get_top_layout_metrics(width=None, logger=None):
         - right_margin
         - search_width
         - menu_width
-        - drag_width
+        - lock_width
         - gap * 3
     )
 
@@ -51,9 +51,9 @@ def get_top_layout_metrics(width=None, logger=None):
     search_x = left_margin
     combo_x = search_x + search_width + gap
     menu_x = combo_x + combo_width + gap
-    drag_x = menu_x + menu_width + gap
+    lock_x = menu_x + menu_width + gap
 
-    last_widget_right = drag_x + drag_width
+    last_widget_right = lock_x + lock_width
     if last_widget_right + right_margin > width and logger:
         logger.warning(
             "主窗口顶部控件可能超出窗口宽度："
@@ -80,8 +80,8 @@ def get_top_layout_metrics(width=None, logger=None):
         "menu_x": menu_x,
         "menu_width": menu_width,
         "menu_icon_size": menu_icon_size,
-        "drag_x": drag_x,
-        "drag_width": drag_width,
+        "lock_x": lock_x,
+        "lock_width": lock_width,
     }
 
 
