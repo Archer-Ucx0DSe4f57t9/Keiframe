@@ -121,11 +121,7 @@ git diff --check
 .\build-keiframe.bat
 ```
 
-脚本会先检查 PP-OCRv5 资源和 `7z.exe`（PATH 或标准安装目录），再递归清理 `build/` 和 `dist/`，调用项目内嵌 Python 的 PyInstaller。它把除 `resources/memo/` 外的运行时资源（包括 `resources/ocr/ppocrv5/`）复制到 `dist/Keiframe_Release_v108/`，最后用 7z 最高压缩等级生成并校验 `dist/Keiframe_Release_v108.7z`；压缩包内保留发布文件夹这一层。发布包默认不含地图笔记图片；如需使用地图笔记，用户可自行在程序旁创建 `resources/memo/` 并放入对应地图图片及 `background.png`。1920/2560/3840“净网行动” Runtime 均由 spec 收集；3840 Bundle 还会把 manifest 声明的纯推理 Python 文件作为可校验数据纳入 onedir 包。生成物不应提交到仓库。
-
-## 独立的 Malwarfare 模板制作工具
-
-`开发辅助工具/malwarfare_template_maker_cpp/` 是面向群友的独立 Windows C++ Community Edition。它只处理用户主动打开的完整 SC2 截图，不依赖 Python 或 KeiFrame，也不会进入 `build-keiframe.bat` / `Keiframe.spec` 的正式构建。该目录自己的 README 记录 CMake 构建、配置快照同步和 Community 发布流程。
+脚本会先检查 PP-OCRv5 资源、地图笔记背景图和 `7z.exe`（PATH 或标准安装目录），再递归清理 `build/` 和 `dist/`，调用项目内嵌 Python 的 PyInstaller。脚本将运行时资源（包括 `resources/ocr/ppocrv5/`）复制到 `dist/` 下的发布目录，其中 `resources/memo/` 仅保留 `background.png`，其他文件和子目录均不发布。发布包不再附带 `使用说明.pdf`。最后用 7z 最高压缩等级生成并校验同名的 `.7z` 压缩包，保留发布文件夹这一层。用户可将对应地图图片放入 `resources/memo/`。1920/2560/3840“净网行动” Runtime 均由 spec 收集；3840 Bundle 还会把 manifest 声明的纯推理 Python 文件作为可校验数据纳入 onedir 包。生成物不应提交到仓库。
 
 ## 6119 端口
 
@@ -138,7 +134,7 @@ git diff --check
 - 依赖 Windows、SC2 窗口和固定屏幕区域；不同分辨率、语言、UI 缩放或游戏更新可能降低识别率。
 - 敌方组成识别依赖随主程序发布的 PP-OCRv5 模型和字典；真实游戏中的 tooltip、识别中/失败状态替换、覆盖层位置、5 秒隐藏和 DPI 组合仍需手工验收。
 - `resources/` 是运行时必需内容，源码运行和发布目录都必须保持其结构。
-- 死亡摇篮中文倒计时支持 1920×1080、2560×1440、2558×1440 和 3840×2160。红底或面板不可见时读数未知，中途启用可能错过已发生的加时。
+- 死亡摇篮中文倒计时支持 1920×1080、2560×1440 和 3840×2160。红底或面板不可见时读数未知，中途启用可能错过已发生的加时。
 - 3840 frozen Bundle 的正式模型范围仍只有中文 `Normal` UI profile。KeiFrame 的非冻结适配层复用 2560 的六组 UI 纵向偏移，在 1920×1080 Canonical 帧上保持原 ROI 尺寸调用同一套纯推理；HSV 只筛选候选，必须由 Count Presence 唯一确认，颜色或 Profile 歧义时不发布 Count，而 Time/Paused 仍保留逐 Profile 诊断。`Normal` 已做冻结结果一致性验证；`Replay` 及其余 Profile 仅属于兼容性实验范围，真实游戏、窗口模式、DPI 与 UI 比例组合仍需手工验收。
 - 1920 Count 的 c0–c4 分类已完成跨录像验证，但其 Presence 阈值沿用 2560 冻结阈值；原开发数据缺少人工 Empty 负样本，因此不能把 Presence 的 Precision/FPR 当作已验证指标。错误 Profile/颜色出现多候选时 Handler 保持未知而不猜测。
 - README 只描述当前源码行为；普通用户操作流程以发行版使用说明为准。

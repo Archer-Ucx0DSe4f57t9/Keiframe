@@ -6,7 +6,7 @@ setlocal enableextensions enabledelayedexpansion
 set "SCRIPT_DIR=%~dp0"
 set "PROJECT_NAME=Keiframe"
 set "SPEC_FILE=Keiframe.spec"
-set "RELEASE_NAME=Keiframe_Release_v108"
+set "RELEASE_NAME=Keiframe_Release_v200"
 set "RELEASE_DIR=%SCRIPT_DIR%dist\%RELEASE_NAME%"
 set "ARCHIVE_PATH=%SCRIPT_DIR%dist\%RELEASE_NAME%.7z"
 set "OCR_SOURCE_DIR=%SCRIPT_DIR%resources\ocr\ppocrv5"
@@ -15,13 +15,18 @@ set "MEMO_SOURCE_DIR=%SCRIPT_DIR%resources\memo"
 
 cd /d "%SCRIPT_DIR%"
 
-:: 在清理旧发布目录前确认 OCR 资源和压缩工具都可用。
+:: 在清理旧发布目录前确认 OCR 资源、地图笔记背景图和压缩工具都可用。
 for %%F in (ch_PP-OCRv5_rec_mobile.onnx ppocrv5_dict.txt SOURCE.txt) do (
     if not exist "%OCR_SOURCE_DIR%\%%F" (
         echo [错误] 缺少 PP-OCRv5 资源：%OCR_SOURCE_DIR%\%%F
         pause
         exit /b 1
     )
+)
+if not exist "%MEMO_SOURCE_DIR%\background.png" (
+    echo [错误] 缺少地图笔记背景图：%MEMO_SOURCE_DIR%\background.png
+    pause
+    exit /b 1
 )
 set "SEVEN_ZIP="
 for /f "delims=" %%I in ('where 7z.exe 2^>nul') do if not defined SEVEN_ZIP set "SEVEN_ZIP=%%I"
@@ -59,15 +64,25 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: OCR 资源随主程序发布；只排除开发仓库中的地图笔记图片。
+:: OCR 资源随主程序发布；memo 目录只发布 background.png。
 if exist "%SCRIPT_DIR%resources" (
-    echo 正在复制主程序资源（包含 OCR，排除 memo）...
+    echo 正在复制主程序资源（包含 OCR，memo 仅保留 background.png）...
     robocopy "%SCRIPT_DIR%resources" "%RELEASE_DIR%\resources" /E /XD "%MEMO_SOURCE_DIR%" /NFL /NDL /NJH /NJS /NP
     if errorlevel 8 (
         echo [错误] 主程序资源复制失败！
         pause
         exit /b 1
     )
+)
+mkdir "%RELEASE_DIR%\resources\memo" || (
+    echo [错误] 无法创建地图笔记目录！
+    pause
+    exit /b 1
+)
+copy /y "%MEMO_SOURCE_DIR%\background.png" "%RELEASE_DIR%\resources\memo\background.png" >nul || (
+    echo [错误] 地图笔记背景图复制失败！
+    pause
+    exit /b 1
 )
 for %%F in (ch_PP-OCRv5_rec_mobile.onnx ppocrv5_dict.txt SOURCE.txt) do (
     if not exist "%RELEASE_DIR%\resources\ocr\ppocrv5\%%F" (
@@ -77,8 +92,7 @@ for %%F in (ch_PP-OCRv5_rec_mobile.onnx ppocrv5_dict.txt SOURCE.txt) do (
     )
 )
 
-:: 复制其他说明文件
-if exist "%SCRIPT_DIR%使用说明.pdf" copy /y "%SCRIPT_DIR%使用说明.pdf" "%RELEASE_DIR%\"
+:: 复制端口修复脚本
 if exist "%SCRIPT_DIR%端口修复.bat" copy /y "%SCRIPT_DIR%端口修复.bat" "%RELEASE_DIR%\"
 
 echo [4/5] 正在以 7z 最高等级压缩发布目录...
