@@ -1,4 +1,4 @@
-"""Offline Chinese Cradle of Death countdown reader for native BGR frames."""
+"""Read Cradle of Death countdowns from native BGR frames."""
 
 import math
 import re
@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from src.utils.fileutil import get_resources_dir
-from .geometry import native_panel
+from .geometry import LAYOUTS, native_panel
 
 
 LABELS = "0123456789:"
@@ -34,8 +34,8 @@ def normal_border(panel, scale):
             or (r > g > b and g - b > 40))
 
 
-def glyphs(panel, scale):
-    line = bright_ink(region(panel, scale, 58, 38, 125, 60))
+def glyphs(panel, scale, language="zh"):
+    line = bright_ink(region(panel, scale, *LAYOUTS[language].digits))
     columns = (line >= 65).any(axis=0)
     edges = np.flatnonzero(np.diff(np.r_[False, columns, False])).reshape(-1, 2)
     if len(edges) not in (4, 5):
@@ -53,14 +53,16 @@ def glyphs(panel, scale):
 class CountdownReader:
     """One instance per countdown. reset() on a new game or playback seek."""
 
-    def __init__(self, model_path=None):
+    def __init__(self, model_path=None, *, language="zh"):
+        self.language = language
+        self.layout = LAYOUTS[language]
         if model_path is None:
-            model_path = get_resources_dir("templates", "cradle_of_death", "countdown_zh.npz")
+            model_path = get_resources_dir("templates", "cradle_of_death", f"countdown_{language}.npz")
             if model_path is None:
-                raise FileNotFoundError("死亡摇篮中文倒计时模型缺失")
+                raise FileNotFoundError(f"死亡摇篮倒计时模型缺失 ({language})")
         self.models = {}
         with np.load(model_path, allow_pickle=False) as model:
-            if str(model["format"]) != "cod-zh-native-v1":
+            if str(model["format"]) != f"cod-{language}-native-v1":
                 raise ValueError("Unsupported countdown model")
             for width in (1920, 2560, 3840):
                 self.models[width] = tuple(model[f"{width}_{key}"] for key in
@@ -76,16 +78,16 @@ class CountdownReader:
         if not normal_border(panel, scale):
             return None
         header = self.models[width][0]
-        patch = bright_ink(region(panel, scale, 27, 16, 152, 37))
+        patch = bright_ink(region(panel, scale, *self.layout.header_search))
         corr = cv2.matchTemplate(patch, header, cv2.TM_CCOEFF_NORMED)
         _, score, _, (x, _) = cv2.minMaxLoc(corr)
         if score < 0.85:
             return None
-        return x - (round(32 * scale) - round(27 * scale))
+        return x - (round(self.layout.header[0] * scale) - round(self.layout.header_search[0] * scale))
 
     def _digits(self, panel, width, offset):
         scale = width / 1920
-        features, center = glyphs(panel, scale)
+        features, center = glyphs(panel, scale, self.language)
         _, bank, classes, nominal_center = self.models[width]
         if center is None or abs(center - offset - nominal_center) > 2 * scale:
             return None
@@ -105,7 +107,7 @@ class CountdownReader:
 
     def read_frame(self, frame: np.ndarray) -> int | None:
         """Read a single image known to be past startup. Return seconds or None."""
-        item = native_panel(frame)
+        item = native_panel(frame, self.language)
         if item is None:
             return None
         panel, width = item
@@ -114,7 +116,7 @@ class CountdownReader:
 
     def update(self, frame: np.ndarray, timestamp: float) -> int | None:
         """Read a stream in time order, suppressing startup and invalid frames."""
-        return self.update_panel(native_panel(frame), timestamp)
+        return self.update_panel(native_panel(frame, self.language), timestamp)
 
     def update_panel(self, item, timestamp):
         """Read an already cropped native panel in capture order."""

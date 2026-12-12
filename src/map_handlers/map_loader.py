@@ -40,15 +40,17 @@ def update_cradle_of_death(window):
     if getattr(window, "_cradle_tracking_closed", False):
         return
     state = window.game_state
+    language = config.current_game_language
     active = (
         getattr(state, "current_selected_map", None) == "死亡摇篮"
-        and config.current_game_language == "zh"
+        and language in ("zh", "en")
         and state.is_in_game and not state.app_closing
         and state.game_time is not None and state.game_time > 60
     )
     handler = getattr(window, "cradle_handler", None)
     if handler is not None and (
-        not active or state.current_game_id != handler.game_id or state.cradle_capture is not handler
+        not active or language != handler.language or state.current_game_id != handler.game_id
+        or state.cradle_capture is not handler
     ):
         stop_cradle_of_death(window)
         handler = None
@@ -56,7 +58,9 @@ def update_cradle_of_death(window):
         return
     if handler is None:
         module = import_module("src.map_handlers.Cradle of Death")
-        handler = module.CradleOfDeathMapHandler(state.current_game_id, window.toast_manager, window.logger)
+        handler = module.CradleOfDeathMapHandler(
+            state.current_game_id, window.toast_manager, window.logger, language=language
+        )
         handler.start()
         window.cradle_handler = handler
         with state.screenshot_lock:

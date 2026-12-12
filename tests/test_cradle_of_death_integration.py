@@ -42,7 +42,7 @@ class CradleIntegrationTest(unittest.TestCase):
         window = SimpleNamespace(game_state=state, logger=logging.getLogger(__name__),
                                  toast_manager=Mock(), cradle_handler=None)
         self.addCleanup(map_loader.stop_cradle_of_death, window)
-        with patch.object(config, "current_game_language", "en"):
+        with patch.object(config, "current_game_language", "fr"):
             state.game_time = 61
             map_loader.update_cradle_of_death(window)
             self.assertIsNone(state.cradle_capture)
@@ -58,11 +58,12 @@ class CradleIntegrationTest(unittest.TestCase):
             state.current_game_id = 2
             map_loader.update_cradle_of_death(window)
             self.assertIsNot(first, window.cradle_handler)
+            previous = window.cradle_handler
             config.current_game_language = "en"
             map_loader.update_cradle_of_death(window)
-            self.assertIsNone(window.cradle_handler)
-            config.current_game_language = "zh"
-            map_loader.update_cradle_of_death(window)
+            self.assertEqual(state.cradle_capture.language, "en")
+            self.assertIsNot(previous, state.cradle_capture)
+            self.assertFalse(previous._thread.is_alive())
             state.current_selected_map = "净网行动"
             map_loader.update_cradle_of_death(window)
             self.assertIsNone(state.cradle_capture)
@@ -89,8 +90,39 @@ class CradleIntegrationTest(unittest.TestCase):
         self.assertEqual(toast.show_map_countdown_alert.call_args.args[1:],
                          (30, "30秒后  04:49\t偷车波次\tt1", True, "Default.mp3"))
 
+    def test_english_recorded_panels_trigger_wave(self):
+        from queue import Queue
+        results = Queue()
+
+        class Reader(reader_type):
+            def update_panel(self, item, timestamp):
+                remaining = super().update_panel(item, timestamp)
+                results.put(remaining)
+                return remaining
+
+        toast = Mock()
+        handler = handler_type(1, toast, logging.getLogger(__name__),
+                               lambda: Reader(language="en"), language="en")
+        self.addCleanup(handler.shutdown)
+        handler.start()
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        x, y, w, h = geometry.panel_box(1920, 1080, "en")
+        samples_path = Path(__file__).resolve().parents[1] / "tools/cod_countdown/test_panels_en.npz"
+        with np.load(samples_path, allow_pickle=False) as samples:
+            for second, key, expected in [
+                (100, "baseline", None), (112, "baseline", 98), (113, "normal", 599),
+                (114, "normal", 599), (115, "normal", 599), (116, "red", None),
+            ]:
+                frame[y:y+h, x:x+w] = samples[key + "_1920"]
+                handler.capture(frame, second, second)
+                self.assertEqual(results.get(timeout=3), expected)
+        self.assertEqual(handler.update(271, "Zerg"), 30)
+        self.assertIn("偷车波次", toast.show_map_countdown_alert.call_args.args[2])
+
 
 class CradleRuntimeTest(unittest.TestCase):
+    language = "zh"
+
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication(["cradle-test", "-platform", "offscreen"])
@@ -113,7 +145,7 @@ class CradleRuntimeTest(unittest.TestCase):
                     "sound": "", "hero": ""}]
         for setting in (
             patch.object(game_state_service, "state", state),
-            patch.object(config, "current_game_language", "zh"),
+            patch.object(config, "current_game_language", self.language),
             patch.object(config, "MAP_ALERT_SECONDS", 30),
             patch.object(config, "MAP_ALERT_WARNING_THRESHOLD_SECONDS", 10),
             patch.object(map_loader, "load_map_by_name", return_value=db_rows),
@@ -194,7 +226,7 @@ class CradleRuntimeTest(unittest.TestCase):
         self.assertIs(handler, window.cradle_handler)
         self.assertIn("29秒后", window.toast_manager.map_alerts["map_event_0"].update_message.call_args.args[0])
 
-    def test_capture_delivers_native_pixels_only_for_active_chinese_session(self):
+    def test_capture_delivers_native_pixels_only_for_active_language(self):
         state = self.window.game_state
         frame = np.zeros((1440, 2558, 4), np.uint8)
         sct = Mock()
@@ -207,7 +239,8 @@ class CradleRuntimeTest(unittest.TestCase):
             self.assertEqual(image.shape, (1440, 2558, 3))
             self.assertEqual(second, state.game_time)
             self.assertEqual(state.latest_screenshot.shape[1], 1920)
-            with patch.object(config, "current_game_language", "en"):
+            other_language = "en" if self.language == "zh" else "zh"
+            with patch.object(config, "current_game_language", other_language):
                 game_state_service._capture_game_screen(sct)
             state.is_in_game = False
             update_game_time(self.window)
@@ -243,3 +276,7 @@ class CradleRuntimeTest(unittest.TestCase):
 
     def test_window_close(self):
         self.check_cleanup("cleanup_on_close")
+
+
+class EnglishCradleRuntimeTest(CradleRuntimeTest):
+    language = "en"

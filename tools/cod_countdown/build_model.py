@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 
 from .extract import DEFAULT_RECORDINGS, SEQUENCE, clips
-from .reader import LABELS, MODEL, bright_ink, glyphs, region
+from .geometry import LAYOUTS
+from .reader import LABELS, default_model, bright_ink, glyphs, region
 
 
 def center_frame(series, tail, index):
@@ -16,12 +17,15 @@ def center_frame(series, tail, index):
     return round(8 * (series + (index + 0.5) * (tail - series) / len(SEQUENCE)))
 
 
-def fit(recordings, width):
+def fit(recordings, width, language="zh"):
     scale = width / 1920
+    layout = LAYOUTS[language]
     header = None
     banks = [[] for _ in LABELS]
     centers = []
-    for clip in clips(recordings, width):
+    for clip in clips(recordings, width, language):
+        if language == "en" and clip.race == "Z":
+            continue  # Reserve one entire recording at each width for verification.
         samples = {}
         for i, seconds in enumerate(SEQUENCE[:24]):
             text = f"{seconds // 60}:{seconds % 60:02d}"
@@ -31,14 +35,14 @@ def fit(recordings, width):
         for index, panel in clip.panels(samples):
             text = samples[index]
             if header is None:
-                header = bright_ink(region(panel, scale, 32, 20, 147, 34))
-            search = bright_ink(region(panel, scale, 27, 16, 152, 37))
+                header = bright_ink(region(panel, scale, *layout.header))
+            search = bright_ink(region(panel, scale, *layout.header_search))
             corr = cv2.matchTemplate(search, header, cv2.TM_CCOEFF_NORMED)
             _, score, _, (x, _) = cv2.minMaxLoc(corr)
-            features, center = glyphs(panel, scale)
+            features, center = glyphs(panel, scale, language)
             if score < 0.85 or len(features) != len(text):
                 raise ValueError(f"Check calibration: {width} {clip.race} {text}, score={score}")
-            centers.append(center - x + round(32 * scale) - round(27 * scale))
+            centers.append(center - x + round(layout.header[0] * scale) - round(layout.header_search[0] * scale))
             for char, feature in zip(text, features):
                 bank = banks[LABELS.index(char)]
                 if not bank or np.max(np.asarray(bank) @ feature) < 0.998:
@@ -54,17 +58,19 @@ def fit(recordings, width):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recordings", nargs="?", type=Path, default=DEFAULT_RECORDINGS)
-    parser.add_argument("--model", type=Path, default=MODEL)
+    parser.add_argument("--language", choices=("zh", "en"), default="zh")
+    parser.add_argument("--model", type=Path)
     args = parser.parse_args()
-    payload = {"format": "cod-zh-native-v1"}
+    target = args.model or default_model(args.language)
+    payload = {"format": f"cod-{args.language}-native-v1"}
     for width in (1920, 2560, 3840):
-        for key, value in fit(args.recordings, width).items():
+        for key, value in fit(args.recordings, width, args.language).items():
             payload[f"{width}_{key}"] = value
-    with NamedTemporaryFile(dir=args.model.parent, suffix=".npz", delete=False) as tmp:
+    with NamedTemporaryFile(dir=target.parent, suffix=".npz", delete=False) as tmp:
         pending = Path(tmp.name)
     try:
         np.savez_compressed(pending, **payload)
-        pending.replace(args.model)
+        pending.replace(target)
     finally:
         pending.unlink(missing_ok=True)
 

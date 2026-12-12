@@ -293,7 +293,7 @@ def _capture_game_screen(sct):
         # 3. 颜色空间转换 BGRA -> BGR
         game_screen_bgr = cv2.cvtColor(img_array, cv2.COLOR_BGRA2BGR)
         if (cradle_capture is not None and state.current_selected_map == "死亡摇篮"
-                and config.current_game_language == "zh" and state.is_in_game and not state.app_closing
+                and config.current_game_language == cradle_capture.language and state.is_in_game and not state.app_closing
                 and game_time is not None and game_time > 60 and state.current_game_id == cradle_capture.game_id):
             cradle_capture.capture(game_screen_bgr, captured_at, int(game_time))
         native_frame_shape = tuple(game_screen_bgr.shape)

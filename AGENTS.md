@@ -78,7 +78,7 @@ python -m src.main
 - 新地图逻辑优先放在 `map_handlers/`，图像识别放在 `game_readers/`，提醒编排放在 `event_managers_and_notifiers/`，渲染放在 `presentation_modules/`。
 - `src/qt_gui.py` 只保留 Qt 信号协调、兼容入口和窗口交互；运行时装配放在 `src/app_runtime.py`，两处都避免继续累积地图专属算法。
 - 识别器不要读写表格、Toast 或数据库；状态机不要自行截屏；展示组件不要决定业务触发条件。
-- 死亡摇篮生产代码集中在 `src/map_handlers/Cradle of Death/`。调整时覆盖中文游戏语言门控、原生裁片、阶段取消、地图切换、重置和两条退出清理路径。
+- 死亡摇篮生产代码集中在 `src/map_handlers/Cradle of Death/`。调整时覆盖中英文游戏语言路由、原生裁片、阶段取消、地图切换、重置和两条退出清理路径。
 - `src/map_handlers/map_processor.py` 当前没有进入主装配路径。修改前先确认它是待用组件还是历史代码，不要默认把它当作当前数据源。
 
 ### 配置与持久化

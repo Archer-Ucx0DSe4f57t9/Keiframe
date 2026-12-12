@@ -1,6 +1,7 @@
-"""One native-panel stream and one wave schedule per Chinese Cradle of Death game."""
+"""One native-panel stream and one wave schedule per Cradle of Death game."""
 
 import threading
+from functools import partial
 from queue import Empty, SimpleQueue
 
 from .geometry import native_panel
@@ -10,11 +11,12 @@ from .wave_manager import CradleOfDeathWaveManager
 
 
 class CradleOfDeathMapHandler:
-    def __init__(self, game_id, toast_manager, logger, reader_factory=CountdownReader):
+    def __init__(self, game_id, toast_manager, logger, reader_factory=None, *, language="zh"):
         self.game_id = game_id
+        self.language = language
         self.logger = logger
         self.waves = CradleOfDeathWaveManager(toast_manager, logger)
-        self._reader_factory = reader_factory
+        self._reader_factory = reader_factory or partial(CountdownReader, language=language)
         self._events = SimpleQueue()
         self._condition = threading.Condition()
         self._pending = None
@@ -26,7 +28,7 @@ class CradleOfDeathMapHandler:
 
     def capture(self, frame, timestamp, game_second):
         """Capture thread. Retain only the latest small panel, never the full frame."""
-        item = native_panel(frame)
+        item = native_panel(frame, self.language)
         if item is None:
             return
         panel, width = item

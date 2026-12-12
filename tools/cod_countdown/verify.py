@@ -8,13 +8,13 @@ import numpy as np
 
 from .build_model import center_frame
 from .extract import DEFAULT_RECORDINGS, SEQUENCE, clips
-from .geometry import panel_box
+from .geometry import LAYOUTS, panel_box
 from .reader import CountdownReader, region
 
 
 def red_fill(panel, scale):
     # Independent annotation cue: flat interior beside the digits. The reader
-    # itself checks the colored outer border and the Chinese title.
+    # itself checks the colored outer border and the language-specific title.
     b, g, r = np.median(region(panel, scale, 40, 46, 56, 53), axis=(0, 1))
     return r > 24 and r - max(b, g) > 18 and abs(g - b) < 6
 
@@ -31,7 +31,7 @@ def tail_boundaries(changes, tail):
 
 
 def verify_clip(reader, width, clip):
-    x, y, w, h = panel_box(clip.width, clip.height)
+    x, y, w, h = panel_box(clip.width, clip.height, clip.language)
     frame = np.zeros((clip.height, clip.width, 3), np.uint8)
     reader.reset()
     readings = []
@@ -40,6 +40,7 @@ def verify_clip(reader, width, clip):
     errors = []
     changes = {}
     previous_line = None
+    tail_digits = (61, 38, 120, 60) if clip.language == "zh" else LAYOUTS["en"].digits
 
     def check(group, index, expected):
         checks[group] += 1
@@ -55,7 +56,7 @@ def verify_clip(reader, width, clip):
         if index >= clip.series * 8 and red[-1]:
             check("red", index, None)
         if index >= clip.tail * 8 - 13:
-            line = region(panel, width / 1920, 61, 38, 120, 60).min(axis=2).astype(np.int16)
+            line = region(panel, width / 1920, *tail_digits).min(axis=2).astype(np.int16)
             if previous_line is not None:
                 changes[index] = np.abs(line - previous_line).mean()
             previous_line = line
@@ -82,12 +83,13 @@ def verify_clip(reader, width, clip):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recordings", nargs="?", type=Path, default=DEFAULT_RECORDINGS)
+    parser.add_argument("--language", choices=("zh", "en"), default="zh")
     args = parser.parse_args()
-    reader = CountdownReader()
+    reader = CountdownReader(language=args.language)
     totals = Counter()
     failed = False
     for width in (1920, 2560, 3840):
-        for clip in clips(args.recordings, width):
+        for clip in clips(args.recordings, width, args.language):
             checks, errors = verify_clip(reader, width, clip)
             print(width, clip.race, dict(checks), "errors", len(errors), errors[:5], flush=True)
             totals.update(checks)
