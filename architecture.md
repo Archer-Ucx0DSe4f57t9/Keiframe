@@ -185,8 +185,9 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 
 `src/map_handlers/map_variant_auto_resolver.py`
 
-- 在特定游戏时间窗口启动小地图红点监控。
-- 当前规则覆盖“往日神庙”A/B 与“虚空撕裂”左/右分支。
+- 共享检测器在 1920 宽标准截图的小地图上跟踪小红点及高亮菱形收缩。同一轨迹只计一次。“虚空撕裂”沿用 3:00～3:10 窗口，并要求核心框完全落入指定区域。
+- “往日神庙”在 3:10～3:25 观察首波出点，也接受该处两张新截图中的邻近亮红菱形。截图线程随帧保存采集时间及当时的 6119 游戏秒。超过 1.25 秒没有游戏时钟前进时暂停取证；采样间隔超过 0.75 秒或跳过游戏秒时重新计算连续覆盖。
+- 从最后一张有效空帧到首张命中帧的区间完整落在 3:14～3:18 时选择 B；完整落在 3:20～3:24 且覆盖早段时选择 A。区间跨及 3:19 时暂用当前分支，收到确认种族后复核。首版神族 B/A 参考 3:15、3:20，人虫参考 3:18、3:23，各容许一个游戏秒。采样不足时保留当前分支。INFO 诊断记录首见区间、确认秒、采样空档、种族与选择原因。
 - 用户手动切换版本后，本局禁用自动分支，避免系统覆盖明确选择。
 
 ### 4.5 识别层
@@ -199,7 +200,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 - `enemy_composition_unit_advisor.py`：启动时一次性读取 `resources/enemy_comps/*.csv`，为英文/中文组成名建立同一份 t1~t7 注意单位 lookup；只消费确认后的状态，不参与 OCR，并在总开关关闭时统一返回无增强结果。
 - `ppocr_opencv_provider.py`：使用主发布目录 `resources/ocr/ppocrv5/` 中的 PP-OCRv5 recognition model，通过 OpenCV DNN 在进程内只初始化一次；缺少 model/dict 时只禁用敌方组成识别。
 - `ocr_provider.py`：提供与识别器解耦的 OCRProvider 接口；其中的 RapidOCR provider 和 Tesseract provider 仅用于 benchmark、开发测试和回归比较，不进入生产装配。
-- `white_supply_recognizer.py`：从白色 UI 数字读取当前/最大补给。截图服务在缩放前复制三档尺寸的原生人口裁片，并在同一把 `screenshot_lock` 下与标准截图更新。`SupplyNotifier` 释放锁后将中文裁片传给 V3 字形质心模型。英文从标准帧读取并使用原有滑窗模板。
+- `white_supply_recognizer.py`：从白色 UI 数字读取当前/最大补给。截图服务在缩放前复制三档尺寸的原生人口裁片，并在同一把 `screenshot_lock` 下与原生尺寸、标准截图更新。`SupplyNotifier` 释放锁后按游戏语言选择独立的 V3 字形质心模型，再按原生宽度选参数。模型缺失、拒识或原生裁片丢失时不猜读；仅对三档以外的已知英文客户端尺寸保留标准帧滑窗模板路径。
 - `minimap_red_dot_detector.py`：对小地图局部区域进行多帧红点跟踪与评分。
 - `cradle_of_death_countdown_recognizer.py` 为旧版离线模板调试器保留导入入口。死亡摇篮识别与提醒代码集中在 `src/map_handlers/Cradle of Death/`。
 

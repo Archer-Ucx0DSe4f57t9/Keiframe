@@ -1,4 +1,4 @@
-"""Native-pixel glyph centroid inference for the Chinese supply HUD."""
+"""Native-pixel glyph centroid inference for the supply HUD."""
 
 import re
 from dataclasses import dataclass
@@ -8,6 +8,7 @@ import numpy as np
 
 
 WIDTHS = (1920, 2560, 3840)
+NATIVE_SIZES = tuple((width * 9 // 16, width) for width in WIDTHS)
 CONTEXT = (1788, 8, 122, 37)
 LABELS = "0123456789/"
 FEATURE_SHAPE = (20, 16)
@@ -27,7 +28,7 @@ class NativeSupplyCrop:
         if frame is None or frame.ndim != 3 or frame.dtype != np.uint8:
             return None
         height, width, channels = frame.shape
-        if width not in WIDTHS or height != width * 9 // 16 or channels != 3:
+        if (height, width) not in NATIVE_SIZES or channels != 3:
             return None
         scale = width / 1920
         roi = tuple(round(value * scale) for value in CONTEXT)
@@ -72,30 +73,30 @@ def glyph_scores(feature, centroids):
     return (variants @ centroids.reshape(len(LABELS), -1).T).max(axis=0)
 
 
-def decode_scored(features, centroids):
+def decode_scored(features, centroids, min_score=MIN_SCORE, min_margin=MIN_MARGIN):
     if not 4 <= len(features) <= 7:
         return None
     text = []
-    min_score = float("inf")
+    lowest_score = float("inf")
     for feature in features:
         scores = glyph_scores(feature, centroids)
         second, best = np.argsort(scores)[-2:]
         score = scores[best]
-        if score < MIN_SCORE or score - scores[second] < MIN_MARGIN:
+        if score < min_score or score - scores[second] < min_margin:
             return None
         text.append(LABELS[best])
-        min_score = min(min_score, float(score))
+        lowest_score = min(lowest_score, float(score))
     value = "".join(text)
     if not re.fullmatch(r"(0|[1-9][0-9]{0,2})/[1-9][0-9]{1,2}", value):
         return None
     used, cap = map(int, value.split("/"))
-    return (value, min_score) if used <= cap <= 250 else None
+    return (value, lowest_score) if used <= cap <= 250 else None
 
 
-def decode_anchored(features, origin, centroids, bounds):
+def decode_anchored(features, origin, centroids, bounds, min_score=MIN_SCORE, min_margin=MIN_MARGIN):
     if origin is None or not bounds[0] <= origin <= bounds[1]:
         return None
-    return decode_scored(features, centroids)
+    return decode_scored(features, centroids, min_score, min_margin)
 
 
 class NativeSupplyModel:
@@ -106,8 +107,11 @@ class NativeSupplyModel:
                 raise ValueError("Incompatible supply model format or labels")
             centroids = resource["centroids"]
             bounds = resource["origin_bounds"]
+            self.min_score = float(resource.get("min_score", MIN_SCORE))
+            self.min_margin = float(resource.get("min_margin", MIN_MARGIN))
         if (centroids.shape != (len(WIDTHS), len(LABELS), *FEATURE_SHAPE)
                 or not np.isfinite(centroids).all()
+                or not (0 < self.min_score <= 1 and 0 < self.min_margin <= 1)
                 or bounds.shape != (len(WIDTHS), 2)
                 or not np.isfinite(bounds).all() or np.any(bounds[:, 0] > bounds[:, 1])):
             raise ValueError("Invalid supply model centroids or anchor bounds")
@@ -117,4 +121,5 @@ class NativeSupplyModel:
     def read(self, crop: NativeSupplyCrop):
         index = WIDTHS.index(crop.client_width)
         features, origin = segment(crop.pixels, crop.client_width / 1920)
-        return decode_anchored(features, origin, self.centroids[index], self.bounds[index])
+        return decode_anchored(features, origin, self.centroids[index], self.bounds[index],
+                               self.min_score, self.min_margin)

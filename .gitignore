@@ -56,11 +56,3 @@ settings.json
 /python/share
 /.vs
 /debug
-!/tests/
-!/tests/test_white_supply_recognizer.py
-!/tests/test_sound_player.py
-
-!/tests/test_cradle_of_death_*.py
-!/tests/test_control_window.py
-!/tests/test_toolbar_logo.py
-!/tests/test_settings_excel_dialogs.py

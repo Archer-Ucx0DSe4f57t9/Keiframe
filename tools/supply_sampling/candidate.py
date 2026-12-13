@@ -9,7 +9,7 @@ import numpy as np
 
 from src.game_readers.supply_centroid import (
     ANCHORED_FORMAT, CONTEXT, FEATURE_SHAPE, LABELS, MIN_MARGIN, MIN_SCORE, WIDTHS,
-    decode_anchored, decode_scored, glyph_scores, segment,
+    NativeSupplyCrop, NativeSupplyModel, decode_anchored, decode_scored, glyph_scores, segment,
 )
 from tools.supply_sampling.sample import crop
 
@@ -102,15 +102,15 @@ def predict(frame, model_path):
         if (version not in (FORMAT, NATIVE_FORMAT, ANCHORED_FORMAT) or str(resource["labels"]) != LABELS or
                 tuple(resource["widths"]) != WIDTHS):
             raise ValueError("Incompatible supply model")
-        bank = resource["centroids"][WIDTHS.index(width)]
-        if version == ANCHORED_FORMAT:
-            bounds = resource["origin_bounds"][WIDTHS.index(width)]
-    if version in (NATIVE_FORMAT, ANCHORED_FORMAT):
+        if version != ANCHORED_FORMAT:
+            bank = resource["centroids"][WIDTHS.index(width)]
+    if version == ANCHORED_FORMAT:
+        reading = NativeSupplyModel(model_path).read(NativeSupplyCrop.from_frame(frame))
+        return reading[0] if reading else None
+    if version == NATIVE_FORMAT:
         scale = width / 1920
         native_box = tuple(round(v * scale) for v in CONTEXT)
-        features, origin = segment(crop(frame, native_box), scale)
-        if version == ANCHORED_FORMAT:
-            return read_anchored(features, origin, bank, bounds)
+        features, _ = segment(crop(frame, native_box), scale)
         return decode(features, bank)
     canonical = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA) if width != 1920 else frame
     return decode(glyphs(crop(canonical, CONTEXT)), bank)

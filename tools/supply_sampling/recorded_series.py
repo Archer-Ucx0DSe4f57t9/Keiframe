@@ -45,9 +45,9 @@ def extract(path, width, target):
         cap.release()
 
 
-def transition_frames(frames, onset):
+def transition_frames(frames, onset, period=41):
     # A fixed camera lets us measure changes in the text. Estimate all 70 starts
-    # jointly, allowing 4–6.25 seconds per state and an unconstrained video tail.
+    # jointly, allowing timing jitter and an unconstrained video tail.
     previous = None
     changes = np.zeros(len(frames), np.float64)
     for i, frame in enumerate(frames):
@@ -61,12 +61,12 @@ def transition_frames(frames, onset):
     scores = np.full(len(frames), -np.inf)
     first = slice(max(1, (onset-2)*8), (onset+3)*8)
     scores[first] = strength[first]
-    steps = np.arange(32, 51)
+    steps = np.arange(round(period * 32/41), round(period * 50/41) + 1)
     parents = []
     for _ in SEQUENCE[1:]:
         trials = np.full((len(steps), len(scores)), -np.inf)
         for k, step in enumerate(steps):
-            trials[k, step:] = scores[:-step] - 0.02 * abs(step-41)
+            trials[k, step:] = scores[:-step] - 0.02 * abs(step-period)
         idx = trials.argmax(axis=0)
         parents.append(steps[idx])
         scores = trials.max(axis=0) + strength
@@ -80,20 +80,26 @@ def transition_frames(frames, onset):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recordings", type=Path)
-    parser.add_argument("--output", type=Path, default=SERIES)
+    parser.add_argument("--english", action="store_true", help="3-second English recordings")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    args.output = args.output or (SERIES.parent / "english70" if args.english else SERIES)
     args.output.mkdir(parents=True, exist_ok=True)
     rows = []
     sheets = [np.zeros((14*48+25, 7*130, 3), np.uint8) for _ in BLOCKS]
     for col, (bg, width) in enumerate((b, w) for b in ("bright", "dark") for w in WIDTHS):
         onset = 2 if (bg, width) == ("bright", 3840) else 1
         video = f"Supply_{bg}_{width}@{onset}.mp4"
+        period = 41
+        if args.english:
+            onset, period = 0, 24
+            video = f"supply{bg.title()}{width}.mp4"
         array = args.output / f"{bg}_{width}.npy"
         extract(args.recordings / video, width, array)
         frames = np.load(array, mmap_mode="r")
-        starts = transition_frames(frames, onset)
+        starts = transition_frames(frames, onset, period)
         for i, (start, value) in enumerate(zip(starts, SEQUENCE)):
-            end = starts[i+1] if i+1 < len(starts) else min(len(frames), start+41)
+            end = starts[i+1] if i+1 < len(starts) else min(len(frames), start+period)
             center = (start+end)//2
             rows.append(dict(video=video, background=bg, width=width, array=array.name,
                              state=i+1, expected=value, start=start, end=end, center=center))

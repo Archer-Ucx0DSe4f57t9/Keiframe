@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 识别 StarCraft II 右上角白色人口数字。
-中文使用三档原生像素字形质心模型，英文使用固定 ROI 和滑窗模板匹配。
+中英文分别使用三档原生像素字形质心模型；其他尺寸的英文截图保留滑窗模板匹配。
 
 可直接测试：
     python -m src.game_readers.white_supply_recognizer "H:/path/to/screenshot.png" --lang cn --debug
@@ -23,7 +23,7 @@ import cv2
 import numpy as np
 
 from src import config
-from src.game_readers.supply_centroid import NativeSupplyCrop, NativeSupplyModel
+from src.game_readers.supply_centroid import NATIVE_SIZES, NativeSupplyCrop, NativeSupplyModel
 from src.utils.fileutil import get_resources_dir
 from src.utils.logging_util import get_logger
 
@@ -807,37 +807,51 @@ class WhiteSupplyRecognizer:
     ) -> Optional[dict]:
         """Read a full BGR screenshot and return a SupplyResult dict or None."""
         lang = self.normalize_lang(lang)
-        if lang == "cn":
-            crop = NativeSupplyCrop.from_frame(img_bgr)
-            return self.recognize_chinese_crop(crop, save_debug) if crop is not None else None
-        return self.recognize_legacy(img_bgr, lang, scale_factor, use_debug_roi, save_debug)
+        crop = NativeSupplyCrop.from_frame(img_bgr)
+        if crop is not None:
+            return self.recognize_native_crop(crop, lang, save_debug)
+        if lang == "en" and img_bgr is not None and img_bgr.shape[:2] not in NATIVE_SIZES:
+            return self.recognize_legacy(img_bgr, lang, scale_factor, use_debug_roi, save_debug)
+        return None
 
     @cached_property
     def _chinese_model(self) -> Optional[NativeSupplyModel]:
-        model_path = get_resources_dir("templates", "white_supply", "supply_zh_v3.npz")
-        if model_path is None:
+        return self._load_native_model("supply_zh_v3.npz")
+
+    @cached_property
+    def _english_model(self) -> Optional[NativeSupplyModel]:
+        return self._load_native_model("supply_en_v3.npz")
+
+    def _load_native_model(self, filename: str) -> Optional[NativeSupplyModel]:
+        if self.template_root is None:
             return None
         try:
-            return NativeSupplyModel(model_path)
+            return NativeSupplyModel(os.path.join(self.template_root, filename))
         except (OSError, EOFError, BadZipFile, KeyError, TypeError, ValueError) as exc:
-            self.logger.error("中文人口模型加载失败：%s", exc)
+            self.logger.error("人口模型 %s 加载失败：%s", filename, exc)
             return None
 
     def recognize_chinese_crop(
         self, crop: NativeSupplyCrop, save_debug: Optional[bool] = None,
     ) -> Optional[dict]:
-        model = self._chinese_model
+        return self.recognize_native_crop(crop, "cn", save_debug)
+
+    def recognize_native_crop(
+        self, crop: NativeSupplyCrop, lang: str, save_debug: Optional[bool] = None,
+    ) -> Optional[dict]:
+        lang = self.normalize_lang(lang)
+        model = self._english_model if lang == "en" else self._chinese_model
         reading = model.read(crop) if model is not None else None
         result = None
         if reading is not None:
             raw, score = reading
             current, maximum = map(int, raw.split("/"))
-            result = SupplyResult(current, maximum, raw, score, "cn", crop.roi, [], []).to_dict()
+            result = SupplyResult(current, maximum, raw, score, lang, crop.roi, [], []).to_dict()
 
         do_debug = self.debug if save_debug is None else bool(save_debug)
         if do_debug:
-            self._save_png_unicode(os.path.join(self.debug_dir, "supply_cn_roi_raw.png"), crop.pixels)
-            with open(os.path.join(self.debug_dir, "supply_cn_matches.txt"), "w", encoding="utf-8") as stream:
+            self._save_png_unicode(os.path.join(self.debug_dir, f"supply_{lang}_roi_raw.png"), crop.pixels)
+            with open(os.path.join(self.debug_dir, f"supply_{lang}_matches.txt"), "w", encoding="utf-8") as stream:
                 stream.write(f"client_width: {crop.client_width}\nroi: {crop.roi}\nresult: {result}\n")
         return result
 

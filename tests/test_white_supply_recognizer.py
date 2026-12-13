@@ -1,6 +1,8 @@
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import cv2
 import numpy as np
 
 from src import config
@@ -35,13 +37,37 @@ class WhiteSupplyRecognizerTest(unittest.TestCase):
             self.assertIsNone(reader.recognize(blank[:900], lang="cn"))
             read.assert_not_called()
 
-    def test_english_uses_legacy_templates_without_loading_chinese_model(self):
+    def test_english_native_model_reads_three_dark_recording_crops(self):
         reader = WhiteSupplyRecognizer()
-        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        for width in (1920, 2560, 3840):
+            with self.subTest(width=width):
+                frame = np.zeros((width * 9 // 16, width, 3), np.uint8)
+                x, y, w, h = NativeSupplyCrop.from_frame(frame).roi
+                path = Path(__file__).with_name("white_supply_fixtures") / f"en_{width}_69_89.png"
+                frame[y:y+h, x:x+w] = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                result = reader.recognize(frame, lang="english")
+                self.assertEqual((69, 89, "69/89", "en", (x, y, w, h)),
+                                 tuple(result[k] for k in ("current", "max", "raw", "lang", "roi")))
+                frame[y:y+h, x:x+w, :2] = 0
+                self.assertIsNone(reader.recognize(frame, lang="en"))
+        self.assertNotIn("_chinese_model", vars(reader))
+        self.assertFalse(reader._templates_cache)
+
+    def test_unsupported_english_size_keeps_legacy_templates(self):
+        reader = WhiteSupplyRecognizer()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         with mock.patch("src.game_readers.white_supply_recognizer.NativeSupplyModel") as model:
             self.assertIsNone(reader.recognize(frame, lang="en", scale_factor=1))
             model.assert_not_called()
         self.assertEqual(11, sum(len(group) for group in reader._templates_cache["en"].values()))
+
+    def test_missing_native_english_model_does_not_guess_with_legacy_templates(self):
+        reader = WhiteSupplyRecognizer()
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        with mock.patch("src.game_readers.white_supply_recognizer.NativeSupplyModel", side_effect=OSError), \
+                mock.patch.object(reader, "recognize_legacy") as legacy, mock.patch.object(reader.logger, "error"):
+            self.assertIsNone(reader.recognize(frame, lang="en"))
+            legacy.assert_not_called()
 
 
 class SupplyCaptureIntegrationTest(unittest.TestCase):
@@ -64,13 +90,16 @@ class SupplyCaptureIntegrationTest(unittest.TestCase):
         self.assertIsNone(state.latest_supply_crop)
         capture.grab.assert_called_once()
 
-    def test_notifier_routes_chinese_crop_and_english_standard_frame(self):
+    def test_notifier_routes_native_crops_and_only_falls_back_for_unsupported_english_size(self):
         state = game_state_service.GlobalState()
         state.latest_screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
-        state.latest_supply_crop = NativeSupplyCrop.from_frame(state.latest_screenshot)
+        native = np.zeros((1440, 2560, 3), dtype=np.uint8)
+        state.latest_screenshot_native_shape = native.shape
+        crop = NativeSupplyCrop.from_frame(native)
+        state.latest_supply_crop = crop
         reader = mock.Mock(spec=WhiteSupplyRecognizer)
-        reader.recognize_chinese_crop.return_value = None
-        reader.recognize.return_value = None
+        reader.recognize_native_crop.return_value = None
+        reader.recognize_legacy.return_value = None
 
         with (
             mock.patch.object(supply_notifier, "MessagePresenter"),
@@ -81,15 +110,21 @@ class SupplyCaptureIntegrationTest(unittest.TestCase):
             notifier = supply_notifier.SupplyNotifier(recognizer=reader)
             with mock.patch.object(config, "current_game_language", "zh"):
                 notifier.update_game_time(10)
-                reader.recognize_chinese_crop.assert_called_once_with(state.latest_supply_crop, save_debug=False)
-                reader.recognize.assert_not_called()
+                reader.recognize_native_crop.assert_called_once_with(crop, "cn", save_debug=False)
                 state.latest_supply_crop = None
                 notifier.update_game_time(11)
-                reader.recognize_chinese_crop.assert_called_once()
-                reader.recognize.assert_not_called()
+                reader.recognize_native_crop.assert_called_once()
             with mock.patch.object(config, "current_game_language", "en"):
                 notifier.update_game_time(12)
-                reader.recognize.assert_called_once_with(
+                reader.recognize_native_crop.assert_called_once()
+                reader.recognize_legacy.assert_not_called()
+                state.latest_supply_crop = crop
+                notifier.update_game_time(13)
+                reader.recognize_native_crop.assert_called_with(crop, "en", save_debug=False)
+                state.latest_supply_crop = None
+                state.latest_screenshot_native_shape = (720, 1280, 3)
+                notifier.update_game_time(14)
+                reader.recognize_legacy.assert_called_once_with(
                     state.latest_screenshot, lang="en", scale_factor=1.0, save_debug=False,
                 )
 

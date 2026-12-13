@@ -163,6 +163,8 @@ class TimerWindow(QMainWindow):
         #新游戏时清除所有原有的计时器
         elif action == 'reset_game_info':
             self.app_runtime.reset_game_info()
+        elif action == 'reset_map_variant':
+            self.map_variant_auto_resolver.reset()
 
 
     def on_version_selected(self):

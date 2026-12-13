@@ -48,27 +48,39 @@ class MapVariantRule:
     high_score: float = 0.82
 
 
+TEMPLE_RULE_ID = "temple_of_the_past_red_dot_branch"
+TEMPLE_MAPS = ("往日神庙-A", "往日神庙-B")
+
+
+def classify_temple_onset(low, high, race=None):
+    """Both endpoints of the observed onset interval must support one branch."""
+    if race == "Protoss":
+        bands = ((194, 196, "B"), (199, 201, "A"))
+    elif race in ("Terran", "Zerg"):
+        bands = ((197, 199, "B"), (202, 204, "A"))
+    else:
+        bands = ((194, 198, "B"), (200, 204, "A"))
+    return next((branch for start, end, branch in bands if start <= low <= high <= end), None)
+
+
 RULES: Tuple[MapVariantRule, ...] = (
     MapVariantRule(
-        rule_id="temple_of_the_past_red_dot_branch",
-        map_names=("往日神庙-A", "往日神庙-B"),
+        rule_id=TEMPLE_RULE_ID,
+        map_names=TEMPLE_MAPS,
 
-        # 03:15 - 03:20
-        start_second=3 * 60 + 15,
-        end_second=3 * 60 + 20,
-        monitor_duration_s=20.0,
+        start_second=190,
+        end_second=205,
+        monitor_duration_s=float("inf"),  # ends on game time, including after a pause
 
-        # 小地图尺寸是 264x259。
-        # 以小地图中心为坐标轴，第三象限 = 左下区域。
-        # center_x = 132, center_y ≈ 129.5
-        region=(0, 130, 132, 259),
+        # 首波中心约 (47, 211)，外圈可以超出这个中心判定区域。
+        region=(35, 199, 59, 223),
         region_mode=MinimapRedDotDetector.REGION_CENTER_IN,
 
         present_map="往日神庙-B",
-        present_message="310波次检测到红点，保持：庙B",
+        present_message="首波红点时序匹配庙 B",
 
         absent_map="往日神庙-A",
-        absent_message="310波次未检测到红点，切换：庙A",
+        absent_message="首波红点时序匹配庙 A",
     ),
 
     MapVariantRule(
@@ -139,6 +151,8 @@ class MapVariantAutoResolver:
         self._variant_message_token = 0
 
         self.monitor_ids: Dict[str, str] = {}
+        self._temple_pending = None
+        self._closed = False
         self.last_results: Dict[str, Dict[str, Any]] = {}
 
         self.resolved_rule_ids: Set[str] = set()
@@ -172,6 +186,33 @@ class MapVariantAutoResolver:
             reason,
         )
 
+    def shutdown(self):
+        if self._closed:
+            return
+        self._closed = True
+        self.stop_all_monitors()
+        self._hide_variant_message()
+        red_dot_detector.stop_worker()
+
+    def map_changed(self, previous, current):
+        if previous in TEMPLE_MAPS and current not in TEMPLE_MAPS:
+            self._stop_monitor_for_rule(TEMPLE_RULE_ID)
+            self._temple_pending = None
+            self.last_results.pop(TEMPLE_RULE_ID, None)
+            self.resolved_rule_ids.discard(TEMPLE_RULE_ID)
+            self._hide_variant_message()
+
+    def manual_map_activated(self, name):
+        if name in TEMPLE_MAPS:
+            self.disable_by_manual("temple_dropdown")
+
+    def review_temple_race(self):
+        rule = self._find_rule(self._get_current_map_name())
+        if (self._temple_pending and rule and rule.rule_id == TEMPLE_RULE_ID
+                and not self._closed and not self.disabled_by_manual and game_state_service.state.is_in_game):
+            return self._resolve_temple_evidence(rule, self._temple_pending)
+        return False
+
     def update(self, current_seconds: int, is_in_game: bool) -> bool:
         """
         每个游戏秒调用一次。
@@ -180,6 +221,8 @@ class MapVariantAutoResolver:
             True: 本次发生了自动切图，调用方应跳过本轮 map_event_manager.update_events()
             False: 没有切图，可以继续原逻辑
         """
+        if self._closed:
+            return False
         if not is_in_game:
             self.stop_all_monitors()
             self._hide_variant_message()
@@ -207,6 +250,9 @@ class MapVariantAutoResolver:
         if current_seconds < rule.start_second:
             return False
 
+        if rule.rule_id == TEMPLE_RULE_ID:
+            return self._update_temple(rule, current_seconds)
+
         # 超过窗口太多但还没 monitor，说明错过了，不要强行判定
         if current_seconds > rule.end_second and rule.rule_id not in self.monitor_ids:
             self.logger.debug(
@@ -233,6 +279,7 @@ class MapVariantAutoResolver:
         return self._decide_after_window_end(rule)
 
     def stop_all_monitors(self) -> None:
+        self._temple_pending = None
         for rule_id, monitor_id in list(self.monitor_ids.items()):
             try:
                 red_dot_detector.stop_monitor(monitor_id)
@@ -269,6 +316,10 @@ class MapVariantAutoResolver:
         return game_state_service.state.current_selected_map
 
     def _start_monitor(self, rule: MapVariantRule) -> None:
+        options = {}
+        if rule.rule_id == TEMPLE_RULE_ID:
+            options = dict(game_window=(rule.start_second, rule.end_second),
+                           local_patch=(15, 180, 80, 244))
         monitor_id = red_dot_detector.start_monitor(
             duration_s=rule.monitor_duration_s,
             region=rule.region,
@@ -276,6 +327,7 @@ class MapVariantAutoResolver:
             min_confirmed_frames=rule.min_confirmed_frames,
             min_score=rule.min_score,
             high_score=rule.high_score,
+            **options,
         )
 
         self.monitor_ids[rule.rule_id] = monitor_id
@@ -290,6 +342,60 @@ class MapVariantAutoResolver:
             rule.region,
             rule.region_mode,
         )
+
+    def _update_temple(self, rule, current_seconds):
+        evidence = self._temple_pending
+        if evidence is None:
+            if rule.rule_id not in self.monitor_ids and current_seconds <= rule.end_second:
+                self._start_monitor(rule)
+            monitor_id = self.monitor_ids.get(rule.rule_id)
+            result = red_dot_detector.get_result(monitor_id) if monitor_id else {}
+            detections = result.get("detections", [])
+            if not detections and current_seconds <= rule.end_second:
+                return False
+            evidence = (detections[0] if detections else {}, result.get("max_gap", 0.0))
+        return self._resolve_temple_evidence(rule, evidence)
+
+    def _resolve_temple_evidence(self, rule, evidence):
+        dot, max_gap = evidence
+        low = dot.get("previous_empty_second")
+        high = dot.get("first_game_second")
+        start = dot.get("coverage_start_second")
+        race = game_state_service.state.enemy_race
+        reason = "采样不足"
+        target = None
+        if low is not None and high is not None:
+            target = classify_temple_onset(low, high)
+            reason = "首波时序" if target else "时序不唯一"
+            covered = start is not None and start <= 194
+            if target == "A" and not covered:
+                target = None
+                reason = "早段采样不足"
+            if covered and 194 <= low <= 199 <= high <= 204:
+                if race not in ("Protoss", "Terran", "Zerg"):
+                    if self._temple_pending is None:
+                        self._temple_pending = evidence
+                        self._stop_monitor_for_rule(rule.rule_id)
+                        self._show_variant_message(
+                            f"神庙首波时间接近分界，暂用{self._get_current_map_name()}，待识别敌方种族后复核"
+                        )
+                        self.logger.info("神庙等待种族复核 onset=%s-%s confirmed=%s max_gap=%.3f",
+                                         low, high, dot.get("confirmed_game_second"), max_gap)
+                    return False
+                target = classify_temple_onset(low, high, race)
+                reason = "种族复核"
+
+        self._temple_pending = None
+        self._stop_monitor_for_rule(rule.rule_id)
+        self.resolved_rule_ids.add(rule.rule_id)
+        self.logger.info("神庙分支 onset=%s-%s confirmed=%s max_gap=%.3f race=%s target=%s reason=%s",
+                         low, high, dot.get("confirmed_game_second"), max_gap, race, target, reason)
+        if target is None:
+            self._show_variant_message(f"神庙首波证据不足，暂用{self._get_current_map_name()}")
+            return False
+        switched = self._switch_map(f"往日神庙-{target}")
+        self._show_variant_message(f"神庙{reason}匹配庙 {target}")
+        return switched
 
     def _get_result(self, rule: MapVariantRule) -> Optional[Dict[str, Any]]:
         monitor_id = self.monitor_ids.get(rule.rule_id)

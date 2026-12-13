@@ -14,10 +14,10 @@ KeiFrame 是一个面向《星际争霸 II》合作模式的 Windows 桌面辅�
 - 识别敌方种族和突变因子；按配置显示图标、文字与音频提醒。
 - 可在“自动提示”设置中整体启停敌方特殊单位识别与提醒（默认启用）；启用且 PP-OCRv5 资源可用时识别敌方组成，真实检测到 tooltip 后才显示无声识别状态，成功显示名称，单次超时后提示悬停重试。关闭或 OCR 资源不可用时不会执行该识别，也不显示状态或追加注意单位，敌方种族与突变识别不受影响。
 - 提供自定义倒计时、地图笔记、泽拉图神器提醒和补给提醒。
-- 中文白字人口识别使用 V3 字形质心模型，支持原生客户端区 1920×1080、2560×1440 和 3840×2160。英文人口识别使用模板匹配。
+- 中英文白字人口识别各有独立的 V3 字形质心模型，支持原生客户端区 1920×1080、2560×1440 和 3840×2160；其他尺寸的英文界面沿用旧模板匹配。
 - 对“净网行动”按游戏语言选择中文 frozen OCR 或英文 legacy OCR；中文根据 SC2 客户端宽度自动选择 1920、2560 或 3840 Runtime。
 - “死亡摇篮”在中、英文游戏界面中均可追踪偷车。局内超过 1:00 后，程序读取右上角目标倒计时，确认 7～9 分钟加时后，在游戏时间右侧用黄色显示下一波偷车倒计时，并在剩余 30 个游戏秒时弹出提醒。提前进入下一阶段时切换波次，常规数据库时间线照常运行。
-- 对部分存在分支的地图使用小地图红点检测自动选择版本，用户可手动覆盖。
+- “往日神庙”按首波小地图红点的出现时间自动选择 A/B。遇到时间分界会先提示，并在识别敌方种族后复核；采样不足时沿用当前分支。“虚空撕裂”按指定区域的红点选择左/右。两图均可手动覆盖。
 - 提供设置窗口、全局快捷键、系统托盘和可锁定的置顶窗口。
 
 ## 运行要求
@@ -86,7 +86,7 @@ Keiframe/
 - `resources/enemy_comps/*.csv`：已确认敌方组成的 t1~t7 注意单位资料；标准地图、部署突变和“净网行动”提醒管理器通过共享 Advisor 一次性加载，并按英文或中文组成名查询。
 - `src/game_readers/enemy_composition_catalog.py`：19 条敌方组成的 canonical English、已验证中文名、种族和 OCR aliases；这是生产识别与展示的唯一 catalog source of truth。
 - `resources/templates/`：突变、种族、补给、小地图和特殊地图识别模板。
-- `resources/templates/white_supply/supply_zh_v3.npz` 随主程序发布。旧中文模板保存在 `archived/resources/templates/white_supply/cn/`，可供开发对照。
+- 中英文人口模型 `supply_zh_v3.npz`、`supply_en_v3.npz` 随 `resources/templates/white_supply/` 发布。保留其中的 `en/` 用于其他尺寸；旧中文模板位于 `archived/resources/templates/white_supply/cn/`。
 - `resources/templates/malwarfare/runtime_1920_2560/` 与 `config/malwarfare_zh.json`：中文“净网行动” 1920/2560 版本化推理资源。
 - `resources/templates/malwarfare/runtime_3840/`：原生 3840×2160 frozen Runtime Bundle，Time 使用独立验证通过的 Candidate-v5（Normal-only Centroid NCC + v5 Presence）；包含 manifest、模型哈希和纯推理资源，不依赖开发仓库的 analysis、recordings、Candidate、Shadow 或 GT。
 - `resources/templates/malwarfare/en_*`：英文 legacy Handler 仍使用的旧模板。停用的中文模板、预处理参数及 3840 Time Candidate-v4 源码和模型见 [`archived/`](archived/README.md)，不随主程序发布。
@@ -105,11 +105,15 @@ python -m unittest discover -s tests -p "test_malwarfare_map_handler.py"
 python -m unittest discover -s tests -p "test_malwarfare_runtime_3840.py"
 python -m unittest discover -s tests -p "test_malwarfare_3840_integration.py"
 python -m unittest discover -s tests -p "test_cradle_of_death_*.py"
+python -m unittest discover -s tests -p "test_minimap_red_dot_pulse.py"
+python -m unittest discover -s tests -p "test_temple_variant.py"
 python -m unittest tools.cod_countdown.test_reader
 git diff --check
 ```
 
 不要直接运行无筛选的 `unittest discover` 或 `pytest tests`：`tests/` 中包含依赖真实窗口、6119 API、截图样本或人工观察的调试脚本。
+
+将环境变量 `SC2_TEMPLE_RECORDINGS` 设为四段已标注的神庙暴风雪 MP4 所在目录，神庙测试会额外回放原始 8 fps 和 4、2 fps 的各个采样起点。
 
 图像识别、DPI、全局快捷键和覆盖层位置仍需要在 Windows 与实际游戏环境中手工验证。测试时应记录分辨率、Windows 缩放、游戏语言、ROI 和识别阈值。
 

@@ -39,6 +39,7 @@ class GlobalState:
         
         #基础状态信息
         self.game_time = None
+        self.game_time_advanced_at = 0.0
         self.current_selected_map = None
         self.current_game_id = None
         self.is_in_game = None
@@ -57,6 +58,8 @@ class GlobalState:
         self.latest_malwarfare_native_screenshot = None
         self.latest_screenshot_native_shape = None
         self.screenshot_timestamp = 0
+        self.screenshot_game_second = None
+        self.screenshot_captured_at = 0.0
         self.screenshot_status_timestamp = 0
         self.scale_factor = 1.0        # 基于1920宽度的缩放比例
         self.screenshot_lock = threading.Lock() # 用于保护截图数据的读写安全
@@ -91,11 +94,13 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
         if config.debug_mode:
             # 根据调试模式选择数据来源
             game_data = get_mock_data()
+            game_received_at = time.perf_counter()
             game_screen_for_check_in_game_data = get_mock_screen_data()
         else:
             async with session.get(f'{port_game_status}', timeout=2) as resp:
                 resp.raise_for_status()  # 处理非200状态码
                 game_data = await resp.json()
+                game_received_at = time.perf_counter()
             async with session.get(f'{port_game_screen_for_check_in_game}', timeout=2) as resp:
                 resp.raise_for_status()  # 处理非200状态码
                 game_screen_for_check_in_game_data = await resp.json()
@@ -122,6 +127,7 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
             # 更新全局变量中的时间,只有当新的时间比当前时间更大时才更新，避免因API偶尔返回较小的时间而导致回退
             if state.game_time is None or current_time > state.game_time:
                 state.game_time = current_time
+                state.game_time_advanced_at = game_received_at
                 logger.debug(f'更新游戏时间: {current_time}')
 
         # 生成当前游戏的唯一标识（使用玩家列表的哈希值）
@@ -151,6 +157,7 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
             progress_callback.emit(['reset_game_info'])
             # 更新全局变量
             state.game_time = current_time
+            state.game_time_advanced_at = game_received_at
             logger.debug(f'新游戏更新游戏时间: {state.game_time}')
 
             
@@ -229,6 +236,9 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
             logger.info('检测到离开游戏，且本局触发过消息播报，执行 reset_game_info')
             progress_callback.emit(['reset_game_info'])
             state.message_presenter_triggered = False
+        else:
+            # The displayed game second may no longer advance after leaving.
+            progress_callback.emit(['reset_map_variant'])
         
 def _capture_game_screen(sct):
     """
@@ -320,6 +330,13 @@ def _capture_game_screen(sct):
         # 7. 更新全局状态 (加锁)
         with state.screenshot_lock:
             state.latest_screenshot = game_screen_bgr
+            state.screenshot_captured_at = captured_at
+            # An integer displayTime can stay put for a game second. A longer
+            # stall cannot reliably date a new image near the Temple boundary.
+            state.screenshot_game_second = (
+                int(game_time) if game_time is not None
+                and captured_at - state.game_time_advanced_at <= 1.25 else None
+            )
             state.latest_supply_crop = supply_crop
             state.latest_malwarfare_native_screenshot = malwarfare_native_bgr
             state.latest_screenshot_native_shape = native_frame_shape

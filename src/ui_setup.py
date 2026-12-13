@@ -222,6 +222,7 @@ def setup_search_and_combo_box_and_drag_icon(window):
     ''')
     # 创建下拉框
     window.combo_box = QComboBox(window.main_container)
+    window.combo_box.activated[str].connect(window.map_variant_auto_resolver.manual_map_activated)
     window.combo_box.setGeometry(
         metrics['combo_x'],
         metrics['top_y'],

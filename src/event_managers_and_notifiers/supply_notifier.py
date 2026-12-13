@@ -26,6 +26,7 @@ from src import config
 from src.game_state_service import state
 from src.presentation_modules.message_presenter import MessagePresenter
 from src.game_readers.white_supply_recognizer import WhiteSupplyRecognizer
+from src.game_readers.supply_centroid import NATIVE_SIZES
 from src.utils.logging_util import get_logger
 from src.utils.window_utils import get_sc2_window_geometry, is_game_active
 
@@ -190,24 +191,26 @@ class SupplyNotifier:
         with state.screenshot_lock:
             game_screen = state.latest_screenshot
             supply_crop = state.latest_supply_crop
+            native_shape = state.latest_screenshot_native_shape
             scale_factor = state.scale_factor
 
-        if game_screen is None or (lang == "cn" and supply_crop is None):
+        use_legacy = lang == "en" and native_shape is not None and native_shape[:2] not in NATIVE_SIZES
+        if game_screen is None or (supply_crop is None and not use_legacy):
             self._reset_condition_and_hide(reason="no_screenshot")
             return
 
         self._last_screen_shape = game_screen.shape[:2]
 
         try:
-            if lang == "cn":
-                result = self.recognizer.recognize_chinese_crop(supply_crop, save_debug=False)
-            else:
-                result = self.recognizer.recognize(
+            if use_legacy:
+                result = self.recognizer.recognize_legacy(
                     game_screen,
                     lang=lang,
                     scale_factor=scale_factor,
                     save_debug=False,
                 )
+            else:
+                result = self.recognizer.recognize_native_crop(supply_crop, lang, save_debug=False)
         except Exception as e:
             self.logger.error(f"SupplyNotifier 识别人口失败: {e}", exc_info=True)
             result = None

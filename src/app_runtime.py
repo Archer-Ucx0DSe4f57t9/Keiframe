@@ -302,6 +302,8 @@ class AppRuntime:
         try:
             game_state_service.state.app_closing = True
             shared_sound_manager.shutdown()
+            if hasattr(window, "map_variant_auto_resolver"):
+                window.map_variant_auto_resolver.shutdown()
 
             if hasattr(window, "timer") and window.timer:
                 window.timer.stop()
@@ -381,6 +383,8 @@ class AppRuntime:
             # This exit path may still receive a queued game timer tick.
             shared_sound_manager.shutdown()
             window._cradle_tracking_closed = True
+            if hasattr(window, "map_variant_auto_resolver"):
+                window.map_variant_auto_resolver.shutdown()
             map_loader.stop_cradle_of_death(window)
             if hasattr(window, "toast_manager") and window.toast_manager:
                 window.toast_manager.shutdown()

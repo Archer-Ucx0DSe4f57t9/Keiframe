@@ -161,6 +161,8 @@ def handle_map_selection(window, map_name):
             window.logger.info('用户手动选择了地图')
         
     previous_map = game_state_service.state.current_selected_map
+    if previous_map != map_name and hasattr(window, "map_variant_auto_resolver"):
+        window.map_variant_auto_resolver.map_changed(previous_map, map_name)
     window.logger.debug(
         "[MapDiag] 地图选择进入: requested=%r, ui_current=%r, previous_state=%r, "
         "handler_exists=%s",

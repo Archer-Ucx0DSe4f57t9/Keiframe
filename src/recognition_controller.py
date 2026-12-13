@@ -303,7 +303,9 @@ class RecognitionController:
             self.game_state.enemy_race = race
 
             current_map = window.combo_box.currentText()
-            if current_map:
+            resolver = getattr(window, "map_variant_auto_resolver", None)
+            switched = resolver.review_temple_race() if resolver is not None else False
+            if current_map and not switched:
                 self.map_loader.handle_map_selection(window, current_map)
             # 如果种族更新，强制同步突变因子按钮状态
             if (
