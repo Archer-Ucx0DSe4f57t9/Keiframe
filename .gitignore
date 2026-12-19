@@ -34,7 +34,6 @@ ext-exe/bin/
 src/monkey.js
 /src/map_handlers/debugpath/
 *.xlsx
-/tests
 
 /python/Lib
 /python/Scripts
@@ -47,8 +46,9 @@ src/monkey.js
 /.venv
 settings.json
 
-# Keep this focused unit test visible while the large screenshot fixtures stay ignored.
+# Keep the Temple regression with the source.
 /tests/*
+!/tests/test_temple_variant.py
 
 #project embeddable required
 !/python/*.pyd

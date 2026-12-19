@@ -63,6 +63,7 @@ class RedDotDetection:
     coverage_start_second: Optional[int] = None
     confirmed_at: Optional[float] = None
     confirmed_by: Optional[str] = None
+    prior_empty_seconds: Tuple[int, ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -81,6 +82,7 @@ class RedDotDetection:
             "coverage_start_second": self.coverage_start_second,
             "confirmed_at": self.confirmed_at,
             "confirmed_by": self.confirmed_by,
+            "prior_empty_seconds": self.prior_empty_seconds,
         }
 
 
@@ -123,6 +125,7 @@ class _Track:
     confirmed_game_second: Optional[int] = None
     confirmed_at: Optional[float] = None
     confirmed_by: Optional[str] = None
+    prior_empty_seconds: Tuple[int, ...] = ()
 
     def update(self, candidate: _FrameCandidate, now: float, frame_id: int) -> None:
         # 避免同一帧被重复更新。
@@ -161,6 +164,7 @@ class _Track:
             coverage_start_second=self.coverage_start_second,
             confirmed_at=self.confirmed_at,
             confirmed_by=self.confirmed_by,
+            prior_empty_seconds=self.prior_empty_seconds,
         )
 
 
@@ -188,6 +192,7 @@ class _MonitorState:
     last_empty_second: Optional[int] = None
     coverage_start: Optional[int] = None
     max_gap: float = 0.0
+    empty_seconds: set[int] = field(default_factory=set)
 
     def break_coverage(self):
         self.coverage_start = None
@@ -203,13 +208,17 @@ class _MonitorState:
         gap = captured_at - previous
         if self.game_window is not None:
             if game_second is None:
-                self.break_coverage()
                 self.valid = False
                 self.reason = "stale_game_clock"
                 return False
             if not self.game_window[0] <= game_second <= self.game_window[1]:
                 return False
-            clock_jumped = self.last_second is not None and not 0 <= game_second - self.last_second <= 1
+            # Consecutive captures can span a skipped integer in the 6119 poll.
+            delta = 0 if self.last_second is None else game_second - self.last_second
+            if delta < 0:
+                self.empty_seconds.clear()
+                self.tracks.clear()
+            clock_jumped = not 0 <= delta <= 2
             if gap > PAIR_SECONDS or clock_jumped:
                 self.break_coverage()
             if self.coverage_start is None:
@@ -1415,6 +1424,8 @@ class MinimapRedDotDetector:
                 self._update_monitor_tracks(monitor, region_candidates, now, frame_id)
                 if not region_candidates and empty_patch:
                     monitor.last_empty_second = game_second
+                    if monitor.game_window is not None:
+                        monitor.empty_seconds.add(game_second)
 
                 monitor.valid = True
                 monitor.reason = None
@@ -1491,6 +1502,7 @@ class MinimapRedDotDetector:
                     first_game_second=monitor.last_second,
                     coverage_start_second=monitor.coverage_start,
                     previous_empty_second=monitor.last_empty_second,
+                    prior_empty_seconds=tuple(sorted(monitor.empty_seconds)),
                 )
                 monitor.tracks[track_id] = track
             else:

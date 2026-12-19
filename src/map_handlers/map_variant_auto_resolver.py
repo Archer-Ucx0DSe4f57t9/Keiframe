@@ -53,7 +53,10 @@ TEMPLE_MAPS = ("往日神庙-A", "往日神庙-B")
 
 
 def classify_temple_onset(low, high, race=None):
-    """Both endpoints of the observed onset interval must support one branch."""
+    """Classify the bracket between the last clear frame and the first red dot."""
+    # At the very first B second, the preceding clear frame can be one tick earlier.
+    if low == 193 and high == 194 and race in (None, "Protoss"):
+        return "B"
     if race == "Protoss":
         bands = ((194, 196, "B"), (199, 201, "A"))
     elif race in ("Terran", "Zerg"):
@@ -353,6 +356,11 @@ class MapVariantAutoResolver:
             detections = result.get("detections", [])
             if not detections and current_seconds <= rule.end_second:
                 return False
+            self.logger.info(
+                "神庙采样 frames=%s last_second=%s max_gap=%.3f detections=%d status=%s",
+                result.get("frame_updates", 0), result.get("last_second"),
+                result.get("max_gap", 0.0), len(detections), result.get("reason"),
+            )
             evidence = (detections[0] if detections else {}, result.get("max_gap", 0.0))
         return self._resolve_temple_evidence(rule, evidence)
 
@@ -362,12 +370,14 @@ class MapVariantAutoResolver:
         high = dot.get("first_game_second")
         start = dot.get("coverage_start_second")
         race = game_state_service.state.enemy_race
-        reason = "采样不足"
+        reason = "红点前缺少有效空帧" if dot else "窗口内未确认首波红点"
         target = None
         if low is not None and high is not None:
             target = classify_temple_onset(low, high)
             reason = "首波时序" if target else "时序不唯一"
-            covered = start is not None and start <= 194
+            # A later capture gap cannot erase clear observations in the entire B band.
+            covered = (start is not None and start <= 194
+                       or set(range(194, 199)).issubset(dot.get("prior_empty_seconds", ())))
             if target == "A" and not covered:
                 target = None
                 reason = "早段采样不足"
@@ -383,15 +393,17 @@ class MapVariantAutoResolver:
                                          low, high, dot.get("confirmed_game_second"), max_gap)
                     return False
                 target = classify_temple_onset(low, high, race)
-                reason = "种族复核"
+                reason = "种族复核" if target else "首波时间区间与种族不匹配"
 
         self._temple_pending = None
         self._stop_monitor_for_rule(rule.rule_id)
         self.resolved_rule_ids.add(rule.rule_id)
-        self.logger.info("神庙分支 onset=%s-%s confirmed=%s max_gap=%.3f race=%s target=%s reason=%s",
-                         low, high, dot.get("confirmed_game_second"), max_gap, race, target, reason)
+        self.logger.info("神庙分支 onset=%s-%s confirmed=%s coverage_start=%s empty_seconds=%s "
+                         "max_gap=%.3f race=%s target=%s reason=%s",
+                         low, high, dot.get("confirmed_game_second"), start, dot.get("prior_empty_seconds"),
+                         max_gap, race, target, reason)
         if target is None:
-            self._show_variant_message(f"神庙首波证据不足，暂用{self._get_current_map_name()}")
+            self._show_variant_message(f"神庙{reason}，暂用{self._get_current_map_name()}")
             return False
         switched = self._switch_map(f"往日神庙-{target}")
         self._show_variant_message(f"神庙{reason}匹配庙 {target}")

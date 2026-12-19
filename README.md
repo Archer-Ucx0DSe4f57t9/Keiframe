@@ -2,7 +2,7 @@
 
 KeiFrame 是一个面向《星际争霸 II》合作模式的 Windows 桌面辅助工具。它读取本机游戏客户端公开的 `127.0.0.1:6119` 状态接口，并结合屏幕截图、OpenCV 模板匹配和 PyQt5 覆盖层，展示地图时间线并提供事件提醒。
 
-本仓库是开发者向源码仓库。普通用户发行版与使用说明维护在[金山文档](https://www.kdocs.cn/l/cvCj6uEth9os)。当前界面和提醒文本主要面向简体中文用户。
+本仓库提供 KeiFrame 的源码与开发说明。当前界面和提醒文本主要面向简体中文用户。
 
 > KeiFrame 不修改游戏文件、不注入游戏进程，也不读取受保护的游戏内存。图像识别只处理本机游戏窗口截图。
 
@@ -17,7 +17,7 @@ KeiFrame 是一个面向《星际争霸 II》合作模式的 Windows 桌面辅�
 - 中英文白字人口识别各有独立的 V3 字形质心模型，支持原生客户端区 1920×1080、2560×1440 和 3840×2160；其他尺寸的英文界面沿用旧模板匹配。
 - 对“净网行动”按游戏语言选择中文 frozen OCR 或英文 legacy OCR；中文根据 SC2 客户端宽度自动选择 1920、2560 或 3840 Runtime。
 - “死亡摇篮”在中、英文游戏界面中均可追踪偷车。局内超过 1:00 后，程序读取右上角目标倒计时，确认 7～9 分钟加时后，在游戏时间右侧用黄色显示下一波偷车倒计时，并在剩余 30 个游戏秒时弹出提醒。提前进入下一阶段时切换波次，常规数据库时间线照常运行。
-- “往日神庙”按首波小地图红点的出现时间自动选择 A/B。遇到时间分界会先提示，并在识别敌方种族后复核；采样不足时沿用当前分支。“虚空撕裂”按指定区域的红点选择左/右。两图均可手动覆盖。
+- “往日神庙”结合 6119 游戏时间与首波小地图红点的出现时机自动选择 A/B。遇到时间分界会先提示，并在识别敌方种族后复核；采样不足时沿用当前分支。“虚空撕裂”按指定区域的红点选择左/右。两图均可手动覆盖。
 - 提供设置窗口、全局快捷键、系统托盘和可锁定的置顶窗口。
 
 ## 运行要求
@@ -88,7 +88,7 @@ Keiframe/
 - `resources/templates/`：突变、种族、补给、小地图和特殊地图识别模板。
 - 中英文人口模型 `supply_zh_v3.npz`、`supply_en_v3.npz` 随 `resources/templates/white_supply/` 发布。保留其中的 `en/` 用于其他尺寸；旧中文模板位于 `archived/resources/templates/white_supply/cn/`。
 - `resources/templates/malwarfare/runtime_1920_2560/` 与 `config/malwarfare_zh.json`：中文“净网行动” 1920/2560 版本化推理资源。
-- `resources/templates/malwarfare/runtime_3840/`：原生 3840×2160 frozen Runtime Bundle，Time 使用独立验证通过的 Candidate-v5（Normal-only Centroid NCC + v5 Presence）；包含 manifest、模型哈希和纯推理资源，不依赖开发仓库的 analysis、recordings、Candidate、Shadow 或 GT。
+- `resources/templates/malwarfare/runtime_3840/`：原生 3840×2160 frozen Runtime Bundle，Time 使用独立验证通过的 Candidate-v5（Normal-only Centroid NCC + v5 Presence）；包含 manifest、模型哈希和纯推理资源。
 - `resources/templates/malwarfare/en_*`：英文 legacy Handler 仍使用的旧模板。停用的中文模板、预处理参数及 3840 Time Candidate-v4 源码和模型见 [`archived/`](archived/README.md)，不随主程序发布。
 - 中文 Runtime 依据截图同时记录的客户端区宽度按最近距离选择 1920/2560/3840，等距时选较小宽度；`enable_malwarfare_3840_runtime` 仅保留为旧设置兼容字段，不再阻止自动选择 3840。
 - `settings.json`：用户本地覆盖配置，不应提交。
@@ -112,9 +112,6 @@ git diff --check
 ```
 
 不要直接运行无筛选的 `unittest discover` 或 `pytest tests`：`tests/` 中包含依赖真实窗口、6119 API、截图样本或人工观察的调试脚本。
-
-将环境变量 `SC2_TEMPLE_RECORDINGS` 设为四段已标注的神庙暴风雪 MP4 所在目录，神庙测试会额外回放原始 8 fps 和 4、2 fps 的各个采样起点。
-
 图像识别、DPI、全局快捷键和覆盖层位置仍需要在 Windows 与实际游戏环境中手工验证。测试时应记录分辨率、Windows 缩放、游戏语言、ROI 和识别阈值。
 
 ## 打包
@@ -125,7 +122,7 @@ git diff --check
 .\build-keiframe.bat
 ```
 
-脚本会先检查 PP-OCRv5 资源、地图笔记背景图和 `7z.exe`（PATH 或标准安装目录），再递归清理 `build/` 和 `dist/`，调用项目内嵌 Python 的 PyInstaller。脚本将运行时资源（包括 `resources/ocr/ppocrv5/`）复制到 `dist/` 下的发布目录，其中 `resources/memo/` 仅保留 `background.png`，其他文件和子目录均不发布。发布包不再附带 `使用说明.pdf`。最后用 7z 最高压缩等级生成并校验同名的 `.7z` 压缩包，保留发布文件夹这一层。用户可将对应地图图片放入 `resources/memo/`。1920/2560/3840“净网行动” Runtime 均由 spec 收集；3840 Bundle 还会把 manifest 声明的纯推理 Python 文件作为可校验数据纳入 onedir 包。生成物不应提交到仓库。
+脚本会先检查 PP-OCRv5 资源、地图笔记背景图和 `7z.exe`（PATH 或标准安装目录），再递归清理 `build/` 和 `dist/`，调用项目内嵌 Python 的 PyInstaller。脚本将运行时资源（包括 `resources/ocr/ppocrv5/`）复制到 `dist/` 下的发布目录，其中 `resources/memo/` 仅保留 `background.png`，其他文件和子目录均不发布。最后用 7z 最高压缩等级生成并校验同名的 `.7z` 压缩包，保留发布文件夹这一层。用户可将对应地图图片放入 `resources/memo/`。1920/2560/3840“净网行动” Runtime 均由 spec 收集；3840 Bundle 还会把 manifest 声明的纯推理 Python 文件作为可校验数据纳入 onedir 包。生成物不应提交到仓库。
 
 ## 6119 端口
 
@@ -140,8 +137,7 @@ git diff --check
 - `resources/` 是运行时必需内容，源码运行和发布目录都必须保持其结构。
 - 死亡摇篮中、英文倒计时支持 1920×1080、2560×1440 和 3840×2160。红底或面板不可见时读数未知，中途启用可能错过已发生的加时。
 - 3840 frozen Bundle 的正式模型范围仍只有中文 `Normal` UI profile。KeiFrame 的非冻结适配层复用 2560 的六组 UI 纵向偏移，在 1920×1080 Canonical 帧上保持原 ROI 尺寸调用同一套纯推理；HSV 只筛选候选，必须由 Count Presence 唯一确认，颜色或 Profile 歧义时不发布 Count，而 Time/Paused 仍保留逐 Profile 诊断。`Normal` 已做冻结结果一致性验证；`Replay` 及其余 Profile 仅属于兼容性实验范围，真实游戏、窗口模式、DPI 与 UI 比例组合仍需手工验收。
-- 1920 Count 的 c0–c4 分类已完成跨录像验证，但其 Presence 阈值沿用 2560 冻结阈值；原开发数据缺少人工 Empty 负样本，因此不能把 Presence 的 Precision/FPR 当作已验证指标。错误 Profile/颜色出现多候选时 Handler 保持未知而不猜测。
-- README 只描述当前源码行为；普通用户操作流程以发行版使用说明为准。
+- 1920 Count 的 c0–c4 分类已完成跨录像验证，但其 Presence 阈值沿用 2560 冻结阈值；Presence 的 Precision/FPR 仍待人工标注的 Empty 负样本验证。错误 Profile/颜色出现多候选时 Handler 保持未知而不猜测。
 
 ## 贡献
 
