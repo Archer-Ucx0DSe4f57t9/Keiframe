@@ -10,6 +10,8 @@ import mss
 import cv2
 import numpy as np
 from PyQt5 import QtCore
+from src.game_readers.commander_catalog import get_commander_race
+from src.game_readers.loading_commander_recognizer import LoadingCommanderRecognizer
 from src.game_readers.supply_centroid import NativeSupplyCrop
 from src.map_handlers.IdentifyMap import identify_map
 from src import config
@@ -43,6 +45,13 @@ class GlobalState:
         self.current_selected_map = None
         self.current_game_id = None
         self.is_in_game = None
+        self.is_loading: bool = False
+        self.player_commander: str | None = None
+        self.player_race: str | None = None
+        self.commander_lock = threading.RLock()
+        self.commander_manual = False
+        self.commander_generation = 0
+        self.loading_recognizer = LoadingCommanderRecognizer()
         
         # 游戏相关信息
         self.troop = None
@@ -85,25 +94,100 @@ def get_troop_from_game():
     return state.troop
 
 
+def set_player_commander(commander: str | None, *, manual: bool = False) -> bool:
+    race = get_commander_race(commander)
+    if commander is not None and race is None:
+        return False
+    with state.commander_lock:
+        if state.commander_manual and not manual:
+            return False
+        state.player_commander = commander
+        state.player_race = race
+        state.commander_manual = manual
+        state.commander_generation += 1
+        state.loading_recognizer.reset()
+        return True
+
+
+def clear_player_commander() -> None:
+    with state.commander_lock:
+        state.commander_manual = False
+        set_player_commander(None)
+
+
+def get_player_commander() -> str | None:
+    with state.commander_lock:
+        return state.player_commander
+
+
+def get_player_race() -> str | None:
+    with state.commander_lock:
+        return state.player_race
+
+
+def _update_active_screens(active_screens, progress_callback):
+    if not isinstance(active_screens, list):
+        return
+    new_is_in_game = not active_screens
+    loading = "ScreenLoading/ScreenLoading" in active_screens
+    with state.commander_lock:
+        previous_is_in_game = state.is_in_game
+        leaving = previous_is_in_game is True and not new_is_in_game
+        starting = loading and not state.is_loading
+        cancelled = state.is_loading and not loading and not new_is_in_game
+        if starting or leaving or cancelled:
+            clear_player_commander()
+        elif state.is_loading and new_is_in_game:
+            # 保留本局结果，放弃未满三帧的候选。
+            state.loading_recognizer.reset()
+        state.is_loading = loading
+        state.is_in_game = new_is_in_game
+    if previous_is_in_game is not new_is_in_game:
+        logger.debug(
+            "[CaptureDiag] is_in_game 变化: %r -> %r, activeScreens=%s",
+            previous_is_in_game,
+            new_is_in_game,
+            active_screens,
+        )
+
+    # 从游戏内切换到非游戏内时，如果本局触发过 message_presenter，则重置一次
+    if leaving:
+        with state.screenshot_lock:
+            state.cradle_capture = None
+            state.latest_supply_crop = None
+        if state.message_presenter_triggered:
+            logger.info('检测到离开游戏，且本局触发过消息播报，执行 reset_game_info')
+            progress_callback.emit(['reset_game_info'])
+            state.message_presenter_triggered = False
+        else:
+            # The displayed game second may no longer advance after leaving.
+            progress_callback.emit(['reset_map_variant'])
+
+
 async def process_game_data(session: aiohttp.ClientSession, progress_callback: QtCore.pyqtSignal) -> None:
     logger.debug('check_for_new_game函数启动')
     if state.app_closing:
         return
 
     try:
+        # 加载时 /game/ 可能还没有玩家数据，先独立处理 /ui/。
         if config.debug_mode:
-            # 根据调试模式选择数据来源
-            game_data = get_mock_data()
-            game_received_at = time.perf_counter()
-            game_screen_for_check_in_game_data = get_mock_screen_data()
+            screen_data = get_mock_screen_data()
         else:
-            async with session.get(f'{port_game_status}', timeout=2) as resp:
-                resp.raise_for_status()  # 处理非200状态码
+            async with session.get(port_game_screen_for_check_in_game, timeout=2) as resp:
+                resp.raise_for_status()
+                screen_data = await resp.json()
+        if state.app_closing:
+            return
+        _update_active_screens(screen_data.get("activeScreens"), progress_callback)
+
+        if config.debug_mode:
+            game_data = get_mock_data()
+        else:
+            async with session.get(port_game_status, timeout=2) as resp:
+                resp.raise_for_status()
                 game_data = await resp.json()
-                game_received_at = time.perf_counter()
-            async with session.get(f'{port_game_screen_for_check_in_game}', timeout=2) as resp:
-                resp.raise_for_status()  # 处理非200状态码
-                game_screen_for_check_in_game_data = await resp.json()
+        game_received_at = time.perf_counter()
 
     except aiohttp.ClientError:
         logger.debug('SC2请求失败。游戏未运行。')
@@ -119,16 +203,21 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
         return
 
     # 更新游戏数据相关
-    if game_data:
+    if isinstance(game_data, dict) and game_data:
         players = game_data.get('players', list())
+        # 加载早期可能只有部分字段。不要提前消费新局 ID，否则完整响应
+        # 到达时无法触发地图识别，或因 current_time 未赋值退出调度循环。
+        if (not isinstance(game_data.get("displayTime"), (int, float))
+                or not isinstance(players, list)
+                or any(not isinstance(player, dict) or "type" not in player for player in players)):
+            return
         # 更新当前游戏时间
-        if 'displayTime' in game_data:
-            current_time = game_data['displayTime']
-            # 更新全局变量中的时间,只有当新的时间比当前时间更大时才更新，避免因API偶尔返回较小的时间而导致回退
-            if state.game_time is None or current_time > state.game_time:
-                state.game_time = current_time
-                state.game_time_advanced_at = game_received_at
-                logger.debug(f'更新游戏时间: {current_time}')
+        current_time = game_data['displayTime']
+        # 只有当新的时间比当前时间更大时才更新，避免因API偶尔返回较小的时间而导致回退
+        if state.game_time is None or current_time > state.game_time:
+            state.game_time = current_time
+            state.game_time_advanced_at = game_received_at
+            logger.debug(f'更新游戏时间: {current_time}')
 
         # 生成当前游戏的唯一标识（使用玩家列表的哈希值）
         new_game_id = hash(json.dumps(players, sort_keys=True))
@@ -150,7 +239,8 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
 
             # 如果所有玩家都是用户类型，说明是对战模式，跳过
             if all(p['type'] == 'user' for p in players) or len(players) <= 2:
-                await asyncio.sleep(0.5)
+                if not state.is_loading:
+                    await asyncio.sleep(0.5)
                 return
 
             # 发送信号，通知主线程重置识别器和地图
@@ -210,36 +300,56 @@ async def process_game_data(session: aiohttp.ClientSession, progress_callback: Q
 
             show_fence.detect_troop(troop_detection_callback)
             '''
-    # 更新地图相关
-    # 获取activeScreens数组，如果数组不为空表示在匹配界面，为空表示在游戏中
-    active_screens = game_screen_for_check_in_game_data.get('activeScreens', [])
-    
-    # 判断游戏状态变化
-    previous_is_in_game = state.is_in_game
-    #如果activeScreens非空，说明在菜单界面，不在游戏中；如果activeScreens为空，说明在游戏中
-    new_is_in_game = not bool(active_screens)
-    state.is_in_game = new_is_in_game
-    if previous_is_in_game is not new_is_in_game:
-        logger.debug(
-            "[CaptureDiag] is_in_game 变化: %r -> %r, activeScreens=%s",
-            previous_is_in_game,
-            new_is_in_game,
-            active_screens,
-        )
 
-    # 从游戏内切换到非游戏内时，如果本局触发过 message_presenter，则重置一次
-    if previous_is_in_game is True and new_is_in_game is False:
-        with state.screenshot_lock:
-            state.cradle_capture = None
-            state.latest_supply_crop = None
-        if state.message_presenter_triggered:
-            logger.info('检测到离开游戏，且本局触发过消息播报，执行 reset_game_info')
-            progress_callback.emit(['reset_game_info'])
-            state.message_presenter_triggered = False
-        else:
-            # The displayed game second may no longer advance after leaving.
-            progress_callback.emit(['reset_map_variant'])
-        
+
+def _grab_client(sct, rect):
+    x, y, w, h = rect
+    image = sct.grab({"top": y, "left": x, "width": w, "height": h})
+    captured_at = time.perf_counter()
+    game_time = state.game_time
+    frame = cv2.cvtColor(np.array(image, dtype=np.uint8), cv2.COLOR_BGRA2BGR)
+    return frame, captured_at, game_time
+
+
+def _scale_to_1920(frame):
+    h, w = frame.shape[:2]
+    if w == 1920:
+        return frame
+    return cv2.resize(frame, (1920, int(h * (1920.0 / w))), interpolation=cv2.INTER_AREA)
+
+
+def _needs_loading_frame():
+    return (state.is_loading and not state.is_in_game and not state.app_closing
+            and not state.commander_manual and state.player_commander is None
+            and state.loading_recognizer.available)
+
+
+def _capture_loading_screen(sct):
+    # 只在读写会话和推进确认计数时持锁，截图和矩阵计算不阻塞菜单。
+    with state.commander_lock:
+        if not _needs_loading_frame():
+            return
+        generation = state.commander_generation
+        recognizer = state.loading_recognizer
+
+    candidate = None
+    try:
+        rect = get_sc2_window_geometry() if is_game_active() else None
+        if rect and rect[2] > 0 and rect[3] > 0:
+            native, _, _ = _grab_client(sct, rect)
+            if is_game_active():
+                candidate = recognizer.match_frame(_scale_to_1920(native))
+    except Exception as exc:
+        _log_capture_diagnostic("loading", "warning", "指挥官加载帧处理失败: %s", exc)
+
+    with state.commander_lock:
+        if generation != state.commander_generation or not _needs_loading_frame():
+            return
+        confirmed = recognizer.confirm(candidate)
+        if confirmed is not None:
+            set_player_commander(confirmed)
+
+
 def _capture_game_screen(sct):
     """
     同步函数：执行截屏并更新state。
@@ -288,20 +398,9 @@ def _capture_game_screen(sct):
             )
             return
 
-        monitor = {"top": y, "left": x, "width": w, "height": h}
-        
-        # 1. 截图 (mss.grab 返回 MSS.Image)
         with state.screenshot_lock:
             cradle_capture = state.cradle_capture
-        sct_img = sct.grab(monitor)
-        captured_at = time.perf_counter()
-        game_time = state.game_time
-        
-        # 2. 转换为 numpy 数组 (dtype=uint8 确保兼容性)
-        img_array = np.array(sct_img, dtype=np.uint8)
-        
-        # 3. 颜色空间转换 BGRA -> BGR
-        game_screen_bgr = cv2.cvtColor(img_array, cv2.COLOR_BGRA2BGR)
+        game_screen_bgr, captured_at, game_time = _grab_client(sct, sc2_rect)
         if (cradle_capture is not None and state.current_selected_map == "死亡摇篮"
                 and config.current_game_language == cradle_capture.language and state.is_in_game and not state.app_closing
                 and game_time is not None and game_time > 60 and state.current_game_id == cradle_capture.game_id):
@@ -315,13 +414,7 @@ def _capture_game_screen(sct):
         if game_screen_bgr.shape == (2160, 3840, 3):
             malwarfare_native_bgr = game_screen_bgr
 
-        # 5. 重缩放图片大小（既有行为）
-        target_w = 1920
-        target_h = int(h * (1920.0 / w)) # 保持纵横比
-
-        if w != target_w:
-            game_screen_bgr = cv2.resize(game_screen_bgr, (target_w, target_h), interpolation=cv2.INTER_AREA)
-
+        game_screen_bgr = _scale_to_1920(game_screen_bgr)
         current_scale = 1.0
         
         # 6. 计算缩放比例（基于宽度）
@@ -367,7 +460,7 @@ async def screenshot_scheduler() -> None:
     """
     后台截图循环：
     - 每 0.1 秒截一次
-    - 结果写入 GlobalState
+    - 局内更新共享截图，加载帧仅供指挥官识别
     """
     logger.info("screenshot_scheduler 启动")
 
@@ -375,9 +468,10 @@ async def screenshot_scheduler() -> None:
         while not state.app_closing:
             start = time.perf_counter()
 
-            # 只在“确实在游戏中”时截图
             if state.is_in_game:
                 _capture_game_screen(sct)
+            elif state.is_loading:
+                _capture_loading_screen(sct)
 
             elapsed = time.perf_counter() - start
             sleep_time = max(0.0, 0.1 - elapsed)

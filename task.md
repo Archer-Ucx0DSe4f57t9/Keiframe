@@ -1,188 +1,140 @@
-# 任务计划：读取画面玩家指挥官识别与“当前指挥官”菜单
+# 任务计划：笔记按指挥官版本读取 & 修正凯拉克斯中文名
 
-> 本文档为定稿实施计划，供 Codex 直接执行。开始前请先阅读仓库根目录的 `AGENTS.md`、`README.md`、`context.md` 与 `architecture.md`，并保留工作区已有的未提交修改。
+> 本文档为定稿改动计划，供后续执行。开始前请先阅读仓库根目录的 `AGENTS.md`、`README.md`、`context.md` 与 `architecture.md`。
+> 后台指挥官识别与底栏选择面板已完成，本轮只调整**地图笔记（Memo）的文件解析逻辑**以及**修正 `Karax` 的中文译名**，不改动指挥官识别算法、模板模型或状态生命周期规则。
 
-## 1. 目标与边界
+## 1. 需求背景与目标
 
-- **目标**：当本机 SC2 API `http://127.0.0.1:6119/ui/` 返回的 `activeScreens` 包含 `"ScreenLoading/ScreenLoading"` 时，自动识别屏幕左侧（当前玩家）的合作模式指挥官，并将**指挥官标准英文名**与对应的**玩家种族**静默写入 `src.game_state_service.state`，供其他模块直接使用；同时在主界面右上角菜单中提供“当前指挥官”二级子菜单，支持查看与本局手动修正。
-- **后台静默**：默认常驻启用，不在 `src/config.py` 或设置窗口新增开关；识别确认时不弹屏幕覆盖层文字、不播音效、不发送额外 UI 弹窗信号。
-- **保护既有未提交修改**：不要修改、回滚或顺手整理以下已有改动文件：
-  - `.gitignore`
-  - `README.md`
-  - `architecture.md`
-  - `src/game_readers/minimap_red_dot_detector.py`
-  - `src/map_handlers/map_variant_auto_resolver.py`
-  - `tests/test_temple_variant.py`
+1. **支持指挥官专属笔记（带默认回退）**：
+   - 允许玩家在 `resources/memo/` 中按 `{地图名}_{指挥官中文名}.png` 存放指挥官版本的笔记，同时保留默认 `{地图名}.png`。
+   - 示例：
+     - `机会渺茫_阿巴瑟.png`
+     - `机会渺茫_诺娃.png`
+     - `机会渺茫.png`（默认回退）
+   - 激活笔记（按钮点击临时显示 `temp` 或快捷键 `temp` / `toggle`）时：
+     - 优先查找当前地图 + 当前指挥官中文名对应的图片 `{map_name}_{commander_zh}.png`。
+     - 若未选择/未识别指挥官，或对应指挥官版本文件不存在，则自动回退到默认 `{map_name}.png`。
+     - 若默认文件也不存在，保持现有行为（记录 `WARNING` 日志并直接返回）。
+   - 行为示例（假设目录中存在 `机会渺茫.png` 和 `机会渺茫_阿巴瑟.png`，但不存在 `机会渺茫_凯拉克斯.png`）：
+     - 当前指挥官为 **阿巴瑟** -> 读取 `机会渺茫_阿巴瑟.png`。
+     - 当前指挥官为 **凯拉克斯** -> 回退读取 `机会渺茫.png`。
+     - 未选择指挥官（`None`）-> 读取 `机会渺茫.png`。
 
-## 2. 状态定义与线程安全接口（`src/game_state_service.py`）
+2. **修正 `Karax` 中文名**：
+   - 将所有指挥官名映射中的 `Karax` 中文名从 `卡拉克斯` 修正为 **`凯拉克斯`**。
+   - 由于 `src/game_readers/commander_catalog.py` 是指挥官中文名的唯一来源，修正后底栏按钮 Tooltip、双排选择面板 Tooltip 以及指挥官版笔记文件名匹配（`{地图名}_凯拉克斯.png`）会统一使用 `凯拉克斯`。
 
-在 `GlobalState` 中新增三个字段（默认值如下）：
+## 2. 指挥官中文名映射（匹配后缀来源）
 
-- `is_loading: bool = False`：当前 `activeScreens` 是否包含 `"ScreenLoading/ScreenLoading"`。
-- `player_commander: str | None = None`：当前玩家指挥官的**英文标准名**（如 `"Nova"`、`"Han and Horner"`）；未识别、非合作加载或已退局时为 `None`。
-- `player_race: str | None = None`：由 `player_commander` 联动派生的玩家种族，取值与现有 `state.enemy_race` 一致（`"Terran"` / `"Zerg"` / `"Protoss"`），无指挥官时为 `None`。
+数据来源：`src/game_readers/commander_catalog.py` 中的 `display_zh`。
 
-提供线程安全的读写辅助函数（内部使用锁保护 `player_commander`、`player_race` 与本轮加载手动锁定标记的同步）：
+| 网格位置 | `canonical_en` | `display_zh` | 笔记后缀示例（以“机会渺茫”为例） |
+| --- | --- | --- | --- |
+| `1-1` | `Raynor` | 雷诺 | `机会渺茫_雷诺.png` |
+| `1-2` | `Kerrigan` | 凯瑞甘 | `机会渺茫_凯瑞甘.png` |
+| `1-3` | `Artanis` | 阿塔尼斯 | `机会渺茫_阿塔尼斯.png` |
+| `1-4` | `Swann` | 斯旺 | `机会渺茫_斯旺.png` |
+| `1-5` | `Zagara` | 扎加拉 | `机会渺茫_扎加拉.png` |
+| `1-6` | `Vorazun` | 沃拉尊 | `机会渺茫_沃拉尊.png` |
+| `1-7` | `Karax` | **凯拉克斯**（修正自“卡拉克斯”） | `机会渺茫_凯拉克斯.png` |
+| `1-8` | `Abathur` | 阿巴瑟 | `机会渺茫_阿巴瑟.png` |
+| `1-9` | `Alarak` | 阿拉纳克 | `机会渺茫_阿拉纳克.png` |
+| `1-10` | `Nova` | 诺娃 | `机会渺茫_诺娃.png` |
+| `2-1` | `Stukov` | 斯托科夫 | `机会渺茫_斯托科夫.png` |
+| `2-2` | `Fenix` | 菲尼克斯 | `机会渺茫_菲尼克斯.png` |
+| `2-3` | `Dehaka` | 德哈卡 | `机会渺茫_德哈卡.png` |
+| `2-4` | `Han and Horner` | 霍纳与汉 | `机会渺茫_霍纳与汉.png` |
+| `2-5` | `Tychus` | 泰凯斯 | `机会渺茫_泰凯斯.png` |
+| `2-6` | `Zeratul` | 泽拉图 | `机会渺茫_泽拉图.png` |
+| `2-7` | `Stetmann` | 斯台特曼 | `机会渺茫_斯台特曼.png` |
+| `2-8` | `Mengsk` | 蒙斯克 | `机会渺茫_蒙斯克.png` |
 
-- `set_player_commander(commander: str | None, *, manual: bool = False) -> bool`
-  - 传入合法指挥官英文标准名时，同步写入 `state.player_commander` 与对应的 `state.player_race`（通过 `commander_catalog` 解析）。
-  - 传入 `None` 时，同步清空 `state.player_commander = None` 和 `state.player_race = None`。
-  - 若 `manual=True`，标记本轮加载会话已被用户手动锁定，本轮后续加载帧不再自动覆盖（直到退局或进入下一局新的 `ScreenLoading` 重置）。
-  - 非法指挥官名不写入，返回 `False`。
-- `clear_player_commander() -> None`
-  - 等价于清空 `player_commander`、`player_race` 并重置本轮手动锁定状态。
-- `get_player_commander() -> str | None` / `get_player_race() -> str | None`（可选便捷读取入口；其他模块也可直接读取 `state.player_commander` 和 `state.player_race`）。
+## 3. 具体改动方案
 
-## 3. 18 位指挥官标准目录（新增 `src/game_readers/commander_catalog.py`）
+### 3.1 `src/game_readers/commander_catalog.py`
 
-风格对齐 `src/game_readers/enemy_composition_catalog.py`，作为 18 位指挥官元数据的唯一来源（Single Source of Truth）。按游戏内选人网格顺序固定定义：
+- 第 28 行：将 `CommanderEntry("1-7", "Karax", "卡拉克斯", "Protoss", "karax.png")` 改为：
+  `CommanderEntry("1-7", "Karax", "凯拉克斯", "Protoss", "karax.png")`
 
-| 网格序号 | `canonical_en`（写入 `state.player_commander`） | `display_zh`（菜单显示） | `race`（联动写入 `state.player_race`） | 素材文件名（`tests/LOADING/Ui_loading_coop_hero_Png/`） |
-| --- | --- | --- | --- | --- |
-| `1-1` | `Raynor` | 雷诺 | `Terran` | `1-1 Ui_loading_coop_hero_raynor.png` |
-| `1-2` | `Kerrigan` | 凯瑞甘 | `Zerg` | `1-2 Ui_loading_coop_hero_kerrigan.png` |
-| `1-3` | `Artanis` | 阿塔尼斯 | `Protoss` | `1-3 Ui_loading_coop_hero_artanis.png` |
-| `1-4` | `Swann` | 斯旺 | `Terran` | `1-4 Ui_loading_coop_hero_swann.png` |
-| `1-5` | `Zagara` | 扎加拉 | `Zerg` | `1-5 Ui_loading_coop_hero_zagara.png` |
-| `1-6` | `Vorazun` | 沃拉尊 | `Protoss` | `1-6 Ui_loading_coop_hero_vorazun.png` |
-| `1-7` | `Karax` | 卡拉克斯 | `Protoss` | `1-7 Ui_loading_coop_hero_karax.png` |
-| `1-8` | `Abathur` | 阿巴瑟 | `Zerg` | `1-8 Ui_loading_coop_hero_abathur.png` |
-| `1-9` | `Alarak` | 阿拉纳克 | `Protoss` | `1-9 Ui_loading_coop_hero_alarak.png` |
-| `1-10` | `Nova` | 诺娃 | `Terran` | `1-10 Ui_loading_coop_hero_nova.png` |
-| `2-1` | `Stukov` | 斯托科夫 | `Zerg` | `2-1 Ui_loading_coop_hero_stukov.png` |
-| `2-2` | `Fenix` | 菲尼克斯 | `Protoss` | `2-2 Ui_loading_coop_hero_fenix.png` |
-| `2-3` | `Dehaka` | 德哈卡 | `Zerg` | `2-3 Ui_loading_coop_hero_dehaka.png` |
-| `2-4` | `Han and Horner` | 霍纳与汉 | `Terran` | `2-4 Ui_loading_coop_hero_hanandhorner.png` |
-| `2-5` | `Tychus` | 泰凯斯 | `Terran` | `2-5 Ui_loading_coop_hero_tychus.png` |
-| `2-6` | `Zeratul` | 泽拉图 | `Protoss` | `2-6 Ui_loading_coop_hero_zeratul.png` |
-| `2-7` | `Stetmann` | 斯台特曼 | `Zerg` | `2-7 Ui_loading_coop_hero_stetmann.png` |
-| `2-8` | `Mengsk` | 蒙斯克 | `Terran` | `2-8 Ui_loading_coop_hero_mengsk.png` |
+### 3.2 `src/memo_overlay.py`
 
-提供查询工具函数（例如 `get_commander_entry(canonical_en)`、`get_commander_display_name(canonical_en, language="zh")`、`get_commander_race(canonical_en)`）。
+- 新增纯函数 `resolve_memo_image_path(memo_dir, map_name, commander_name=None)`（便于隔离单元测试）：
+  1. 若传入了非空的 `commander_name`（期望为中文 `display_zh`，若调用方已做 `get_commander_display_name(..., "zh")` 映射）：
+     - 构造候选路径 `os.path.join(memo_dir, f"{map_name}_{commander_name}.png")`。
+     - 若文件存在，返回该路径。
+     - 若不存在，记录 `DEBUG` 日志并继续回退。
+  2. 回退路径为 `os.path.join(memo_dir, f"{map_name}.png")`，直接返回（交由上层检查是否存在并记录既有 `WARNING`）。
+- 修改 `MemoOverlay.load_and_show(self, map_name, mode='temp', commander_name=None)`：
+  - 保留 `commander_name=None` 默认参数以兼容原有调用。
+  - 在 `toggle` 关闭检查之后，使用 `resolve_memo_image_path(memo_dir, map_name, commander_name)` 解析实际 `memo_image_path`。
+  - 其余背景图检查、缩放、居中、定位、动画及 `toggle` 关闭逻辑保持不变。
+  - 可在加载成功日志中记录实际加载的文件名，方便排查回退是否符合预期。
 
-## 4. 图像识别方案与模型资源
+### 3.3 `src/qt_gui.py`
 
-### 4.1 几何对齐与抗背景算法（已离线验证）
+- 在 `TimerWindow.show_memo(self, mode)` 中：
+  - 保持现有地图名清理逻辑（`current_map.split('-')[0]`）。
+  - 读取当前指挥官：
+    ```python
+    current_commander = game_state_service.get_player_commander()
+    commander_zh = get_commander_display_name(current_commander, "zh")
+    ```
+    （异常时安全回退为 `commander_zh = None`，不阻断默认笔记显示。）
+  - 日志中补充当前指挥官信息：`f"触发 Memo 显示: 地图={current_map}, 指挥官={commander_zh or '未选择'}, 模式={mode}"`。
+  - 调用 `self.memo_overlay.load_and_show(cleaned_map_name, mode, commander_name=commander_zh)`。
 
-- **输入前提**：使用 `game_state_service` 现有方式捕获 SC2 客户区并按宽度等比缩放到 `1920`（`cv2.INTER_AREA`）。
-- **纵横比限制**：仅接受缩放到 `1920` 宽后高度接近 `1080` 的画面（例如 `1072 <= h <= 1088`）；非 `16:9` 画面直接跳过并返回无命中，不做猜测。
-- **前景窗口限制**：沿用现有 `is_game_active()`，仅在 SC2 为前台活动窗口且未最小化时截屏。
-- **立绘渲染几何**：`1200×1200` 透明立绘本身朝右，与左侧玩家视角一致（无需翻转）。在 `1920×1080` 基准帧上，所有 18 位指挥官均固定渲染为 **`1237×1237`**，左上角原点约 **`(-377, 5)`**。
-- **共享识别区域（ROI）**：在 `1920×1080` 坐标系下固定取 **`(x1=110, y1=150, x2=420, y2=470)`**（`310×320`，覆盖全部 18 位指挥官的头部与上胸主体，避开边缘裁切、武器远端与底部黑色渐变/名片），匹配时允许 **`±8 px`**（全分辨率）平移容差。
-- **消除地图背景干扰**：
-  1. 对投影后的透明立绘取严格不透明像素 **`alpha == 255`**，并用约 **`9×9` 椭圆核**向内形态学腐蚀，剔除半透明边缘、发丝与光效。
-  2. 将 ROI 与掩膜下采样（如 `4×` 到 `77×80`）后计算 **Masked ZNCC（掩膜零均值归一化互相关）**，对不同地图光照与突变孢子滤镜保持鲁棒。
-  3. 预计算零均值单位范数模板矩阵 `T` 与掩膜矩阵 `M`，可用矩阵乘法一次性完成全部 18 位指挥官 × 25 个平移位置匹配（离线实测单帧耗时约 `1.6~2.0 ms`）。
+### 3.4 `src/settings_window/tabs.py`
 
-### 4.2 单个 `.npz` 运行时资源
+- 更新笔记设置页提示文案（第 91-96 行）：
+  - 原文提到“将来可能会加入支持一个地图针对不同指挥官使用不同图片”，改为明确说明支持 `{地图名}_{指挥官中文名}.png`（例如 `机会渺茫_阿巴瑟.png`），不存在时自动回退到 `{地图名}.png`。
 
-- 运行时路径：`resources/templates/loading_commanders/commander_loading_v1.npz`（参考 `resources/templates/white_supply/supply_zh_v3.npz`）。
-- 运行时统一通过 `src.utils.fileutil.get_resources_dir("templates", "loading_commanders")` 解析路径。
-- 内容建议保存：
-  - `commanders`（按网格顺序排列的 18 个 `canonical_en` 字符串数组）
-  - `roi`（`[110, 150, 420, 470]`）
-  - `scale_div`（下采样倍率，如 `4`）
-  - `ds_shape`（`[ds_h, ds_w]`）
-  - `templates`（预归一化零均值模板矩阵）
-  - `masks`（二值掩膜矩阵）
-  - `mask_counts`（每模板有效元素数）
-  - `format`（版本标识字符串，如 `"loading-commander-zncc-v1"`）
-- 可在 `tools/` 或 `tests/` 下提供一个**离线生成脚本**（从 `tests/LOADING/Ui_loading_coop_hero_Png/` 生成该 `.npz`），不要把 `tests/LOADING/` 的原始大图打包进发布包。
-- **打包兼容**：`build-keiframe.bat` 会自动复制整个 `resources/` 目录（除 `resources/memo/` 特殊处理外），因此无需修改 `Keiframe.spec`。
-- **降级保护**：若 `.npz` 文件缺失或加载失败，仅输出一次 `WARNING` 日志，识别器进入不可用状态并始终返回 `None`，绝不影响主程序启动与运行。
+### 3.5 `tests/test_commander_picker.py` 与新增 `tests/test_memo_overlay.py`
 
-### 4.3 阈值与多帧确认（新增 `src/game_readers/loading_commander_recognizer.py`）
+- **`tests/test_commander_picker.py`**：
+  - 第 105 行断言中的 `卡拉克斯` 改为 `凯拉克斯`。
+- **新增 `tests/test_memo_overlay.py`**：
+  - 使用 `tempfile.TemporaryDirectory()` 创建临时 memo 目录，隔离验证 `resolve_memo_image_path`（及可选 `show_memo` 参数传递）：
+    - 同时存在 `机会渺茫.png` 与 `机会渺茫_阿巴瑟.png` 时，指挥官为 `阿巴瑟` 返回指挥官版路径。
+    - 不存在 `机会渺茫_凯拉克斯.png` 但存在 `机会渺茫.png` 时，指挥官为 `凯拉克斯` 回退返回 `机会渺茫.png`。
+    - 指挥官为 `None` 时返回默认 `机会渺茫.png`。
+    - 地图带路线后缀（如 `机会渺茫-人虫`）通过 `show_memo` 清理为 `机会渺茫` 后再匹配指挥官版或默认版。
+    - 指挥官版与默认版均不存在时返回默认路径（由 `load_and_show` 沿用原有缺失警告并跳过显示）。
+    - `get_commander_display_name("Karax", "zh") == "凯拉克斯"`。
 
-- 单帧命中条件：
-  - `top1_score >= 0.80`
-  - `top1_score - top2_score >= 0.25`
-  - （含低方差保护，避免纯黑/渐变加载帧产生数值噪声高分）
-  - 参考离线实测数据：20/20 正样本 `top1` 为 `0.9895~0.9980`、`margin` 为 `0.5479~0.7832`；退局负样本 `returning.png` 最高分仅 `0.3550`、`margin` 为 `0.0237`。
-- 连续帧确认：
-  - 同一加载会话内**连续 3 帧**命中同一指挥官才返回确认结果；中途换图、未命中或低于阈值时清零计数。
-  - 提供纯逻辑的 `reset()` 与 `update(frame_1920)`（或 `match_frame(frame_1920)` + `confirm` 状态机），不依赖 Qt 与 6119。
+## 4. 变更文件清单
 
-## 5. `game_state_service.py` 集成与生命周期规则
-
-### 5.1 截屏隔离（避免污染局内识别器）
-
-- 现有 `mutator_and_enemy_race_recognizer.py` 与 `malwarfare_map_handler.py` 读取 `state.latest_screenshot` 时**没有**前置判断 `state.is_in_game`。
-- 因此在 `game_state_service.py` 中应抽离共用的“抓取 SC2 客户区并缩放到 1920 宽”辅助函数：
-  - `state.is_in_game == True`：保持现有 `_capture_game_screen(sct)` 逻辑完全不变。
-  - `state.is_loading == True` 且**本轮尚未确认、未被手动锁定、识别器可用**：复用同一 `mss` 实例与 1920 缩放函数抓取帧并直接交给 `loading_commander_recognizer`；**禁止更新** `state.latest_screenshot`、`state.screenshot_timestamp`、`state.latest_supply_crop`、`state.latest_malwarfare_native_screenshot`。
-- **无需新增后台线程**：直接在现有 `screenshot_scheduler()`（约 `0.1s` 周期）内按需调用即可；一旦连续 3 帧确认成功并写入状态，立刻停止本轮加载期间剩余时间的截屏与识别。
-
-### 5.2 状态跃迁规则（防止 `reset_game_info` 竞态覆盖）
-
-1. **刚进入读取界面（`previous_is_loading is False and new_is_loading is True`）**：
-   - 清空 `state.player_commander = None`、`state.player_race = None`，解除手动锁定标记，并调用识别器 `reset()` 开启新一轮识别。
-2. **加载完成进入局内（`ScreenLoading -> activeScreens: []`）**：
-   - **保留**已确认或手动指定的 `state.player_commander` 与 `state.player_race`。
-   - **`AppRuntime.reset_game_info()` 不要清空 `player_commander` 和 `player_race`**：6119 `/game/` 玩家列表变化经常晚于加载界面，若在 `reset_game_info` 中置空会把刚识别成功的本局指挥官误冲掉。
-3. **离开对局（`previous_is_in_game is True and new_is_in_game is False`）**：
-   - 立即调用 `clear_player_commander()` 清空上一局的指挥官与玩家种族，并重置识别器状态。
-   - 若是退局回主菜单（出现 `returning.png`），不会命中任何指挥官，最终保持 `None`。
-   - 若是局内“重新开始任务”，随后的新合作加载画面会重新识别并写入。
-4. **手动修正优先级**：
-   - 若用户在 `ScreenLoading` 期间通过右上角菜单手动选择或取消了指挥官，则锁定本轮加载会话，不再被本轮剩余帧自动覆盖；退局或进入下一局新的 `ScreenLoading` 时自动解锁。
-
-## 6. 主界面右上角“当前指挥官”二级菜单（`src/ui/main_window_menu.py`）
-
-- **位置与标题**：位于主菜单**第一项**（“神器提醒”正上方），一级标题固定为 **`当前指挥官`**，右侧带子菜单展开箭头。
-- **样式**：与现有 `QMenu#mainWindowMenu` 保持一致（深色半透明背景、相同字号/行高/内边距，同步适配 `apply_menu_metrics()`）。
-- **二级菜单内容**：
-  - 鼠标悬停在“当前指挥官”上时展开子菜单。
-  - 按 **`1-1 雷诺` → `1-10 诺娃`、`2-1 斯托科夫` → `2-8 蒙斯克`** 顺序展示 18 位指挥官的**简体中文官方名**。
-  - **不显示种族文字或缩写**（不附带 `T/Z/P` 或 `Terran/Zerg/Protoss`）。
-  - 每次子菜单 `aboutToShow` 时实时读取 `game_state_service.state.player_commander`：当前指挥官前面打勾（`✓`），其余不打勾且文字对齐；为 `None` 时全部无勾。
-- **点击交互**：
-  - 点击**未勾选**的指挥官：调用 `game_state_service.set_player_commander(canonical_en, manual=True)`，同时联动更新 `state.player_race`。
-  - 点击**已勾选**的当前指挥官：调用 `game_state_service.set_player_commander(None, manual=True)`，取消勾选并置空 `state.player_commander` 与 `state.player_race`。
-  - 仅在当前对局周期生效，退局或下一局加载时自动重置。
-
-## 7. 建议变更文件清单
-
-- **新增**：
+- **修改**：
   - `src/game_readers/commander_catalog.py`
+  - `src/memo_overlay.py`
+  - `src/qt_gui.py`
+  - `src/settings_window/tabs.py`
+  - `tests/test_commander_picker.py`
+- **新增**：
+  - `tests/test_memo_overlay.py`
+- **不修改**：
+  - `src/game_state_service.py`（沿用现有 `get_player_commander()`）
   - `src/game_readers/loading_commander_recognizer.py`
   - `resources/templates/loading_commanders/commander_loading_v1.npz`
-  - 离线生成脚本（例如 `tools/build_loading_commander_model.py` 或同级工具目录）
-  - `tests/test_loading_commander_recognizer.py`（可覆盖目录、模型匹配、负样本、连续帧确认、状态跃迁与手动锁定）
-  - `tests/test_main_window_menu_commander.py`（可选，headless/offscreen 校验菜单顺序、文案无种族、打勾与点击联动）
-- **修改**：
-  - `src/game_state_service.py`
-  - `src/ui/main_window_menu.py`
-- **不修改**：
-  - `src/app_runtime.py`（保持 `reset_game_info()` 不清空 `player_commander` / `player_race`）
-  - `src/config.py` / 设置窗口
-  - `Keiframe.spec` / `build-keiframe.bat`
+  - `resources/memo/` 现有图片文件
+  - `Keiframe.spec` / `build-keiframe.bat`（`resources/memo/` 发布策略不变，仍仅发布 `background.png`）
 
-## 8. 验证与验收清单
+## 5. 验证与验收清单
 
 ### 自动验证命令（在仓库根目录执行）
 
 ```powershell
 python -m compileall -q src
-python -m unittest discover -s tests -p "test_loading_commander_*.py"
-python -m unittest discover -s tests -p "test_app_runtime.py"
+python -m unittest discover -s tests -p "test_commander_picker.py"
+python -m unittest discover -s tests -p "test_memo_overlay.py"
 git diff --check
 ```
 
-测试需覆盖：
-- `tests/LOADING/` 中全部 20 张正样本（注意样本文件名为 `1-2 Kerrigen.png`，对应 `Kerrigan`；含诺娃 `1920` / `2560` / `3840` 三档分辨率）全部识别正确且分差裕度充足。
-- 负样本 `tests/LOADING/returning.png` 正确拒绝，返回 `None`。
-- 非 `16:9` 尺寸帧安全跳过。
-- `.npz` 缺失或损坏时安全降级为不可用，不抛未捕获异常。
-- 连续 3 帧确认、单帧抖动清零计数、`is_loading` 与 `is_in_game` 状态跃迁、手动选择/取消联动更新 `player_commander` 与 `player_race` 且锁定本轮加载、退局后清空。
-- 加载期截屏不改变 `state.latest_screenshot` 与 `state.screenshot_timestamp`。
-- 二级菜单顺序、纯中文显示（不含种族文字）、`aboutToShow` 打勾同步、点击切换与取消。
+### 手工验收（Windows / 实际运行）
 
-### 需在真实 Windows / SC2 环境中手工验收（无法离线覆盖）
-
-- 实际合作模式读取界面下（`1920×1080` / `2560×1440` / `3840×2160`）能否稳定在约 `0.3s` 内确认写入 `state.player_commander` 与 `state.player_race`。
-- 不同地图背景与周突变滤镜下的真实表现。
-- 退局返回主菜单时不会残留上一局指挥官。
-- 局内“重新开始任务”能否重新识别。
-- 加载期间切后台不误截其他窗口画面。
-- 主菜单右上角“当前指挥官”子菜单在 100% / 高 DPI 缩放下的显示与悬停体验。
-- 如后续打包发布，确认发布目录下存在 `resources/templates/loading_commanders/commander_loading_v1.npz`。
+- 底栏指挥官按钮与双排选择面板中，`Karax` 的 Tooltip 显示为 `凯拉克斯`（而非 `卡拉克斯`）。
+- 在 `resources/memo/` 放入测试图片（例如 `机会渺茫_阿巴瑟.png` 与 `机会渺茫.png`）：
+  - 选中/识别为 **阿巴瑟** -> 点击 📝 或按笔记快捷键（`temp` / `toggle`）显示 `机会渺茫_阿巴瑟.png`。
+  - 选中/识别为 **凯拉克斯**（无 `机会渺茫_凯拉克斯.png`）-> 自动显示 `机会渺茫.png`。
+  - 取消选择指挥官 -> 显示 `机会渺茫.png`。
+  - 在 `机会渺茫-人虫` / `机会渺茫-神` 等带后缀地图名下同样按 `机会渺茫` 匹配。
+- 设置窗口“笔记 (Memo) 设置”中的说明文字已更新为支持指挥官版本命名规则。

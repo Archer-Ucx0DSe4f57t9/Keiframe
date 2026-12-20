@@ -89,10 +89,9 @@ class SettingsTabsBuilder:
         gl_memo.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         hint_memo = SettingsTabsBuilder._create_hint_label(
-            "笔记以{地图文件名称}.png形式存放在{根目录}/resources/memo/里面。可以自己拿画图或者photoshop做好喜欢的笔记命名好文件放memo目录里\n"
-            "文件名只以地图名为准，例如机会渺茫-人虫和机会渺茫-神都会共用机会渺茫.png作为笔记。将来可能会加入支持一个地图针对不同指挥官使用不同图片\n"
-            "解锁状态下点击📝按钮显示当前地图的的笔记，显示数秒后消失。\n"
-            "也可以选择按快捷键，第一次按快捷键显示，再按一次快捷键消失。笔记显示时鼠标操作会穿过图片反应到游戏里面。"
+            "将笔记图片放在根目录下的 resources/memo/ 中。地图名不含路线后缀，例如机会渺茫-人虫和机会渺茫-神都用“机会渺茫”。\n"
+            "优先读取 {地图名}_{指挥官中文名}.png，例如机会渺茫_阿巴瑟.png。未确定指挥官或找不到专属图片时，自动读取 {地图名}.png，例如机会渺茫.png。\n"
+            "解锁后点击 📝 或使用临时显示快捷键，笔记会在数秒后消失。使用切换快捷键可持续显示，再按一次关闭。鼠标操作可穿透笔记。"
         )
         gl_memo.addRow(hint_memo)
         

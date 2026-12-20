@@ -30,6 +30,10 @@ def update_game_time(window):
     start_time = time.time()
 
     try:
+        # 加载和退局时游戏时间可能为空。
+        if hasattr(window, "commander_picker"):
+            window.commander_picker.sync_from_state()
+
         # 从全局变量获取游戏时间
         if window.game_state.game_time:
             game_time = window.game_state.game_time

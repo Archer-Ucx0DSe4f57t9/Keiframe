@@ -14,6 +14,17 @@ from src.utils.ui_coordinate_debug import log_qt_window_geometry
 
 logger = get_logger('memo_overlay')
 
+
+def resolve_memo_image_path(memo_dir, map_name, commander_name=None):
+    """优先使用指挥官专属笔记，默认路径由调用方检查。"""
+    if commander_name:
+        candidate = os.path.join(memo_dir, f"{map_name}_{commander_name}.png")
+        if os.path.isfile(candidate):
+            return candidate
+        logger.debug("指挥官笔记不存在，使用默认笔记: %s", candidate)
+    return os.path.join(memo_dir, f"{map_name}.png")
+
+
 class MemoOverlay(QWidget):
     
     # ... (set_click_through 保持不变) ...
@@ -69,7 +80,7 @@ class MemoOverlay(QWidget):
         except Exception as e:
             logger.error(f"设置点击穿透失败: {e}")
 
-    def load_and_show(self, map_name, mode='temp'):
+    def load_and_show(self, map_name, mode='temp', commander_name=None):
         """
         显示 Memo
         """
@@ -80,7 +91,7 @@ class MemoOverlay(QWidget):
 
         # 2. 获取图片路径
         memo_dir = get_resources_dir('memo')
-        memo_image_path = os.path.join(memo_dir, f'{map_name}.png')
+        memo_image_path = resolve_memo_image_path(memo_dir, map_name, commander_name)
         bg_image_path = os.path.join(memo_dir, 'background.png')
         
         if not os.path.exists(memo_image_path):

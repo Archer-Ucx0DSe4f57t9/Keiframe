@@ -49,6 +49,7 @@ settings.json
 # Keep the Temple regression with the source.
 /tests/*
 !/tests/test_temple_variant.py
+!/tests/test_commander_picker.py
 
 #project embeddable required
 !/python/*.pyd

@@ -3,6 +3,7 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5 import QtCore
 
 from src import config, ui_setup, game_state_service, app_window_manager, language_manager
+from src.game_readers.commander_catalog import get_commander_display_name
 from src.app_runtime import AppRuntime
 from src.map_handlers import map_loader
 from src.recognition_controller import (
@@ -209,14 +210,16 @@ class TimerWindow(QMainWindow):
             current_map = "Unknown_Map"
             self.logger.warning("无法从 game_state_service 获取当前地图名称，使用默认值。")
                 
-        self.logger.info(f"触发 Memo 显示: 地图={current_map}, 模式={mode}")
-        
-        # 调用 Overlay 显示 (注意：如果地图名包含特殊字符，你可能需要清理它以匹配文件名)
-        if '-' in current_map:
-            cleaned_map_name = current_map.split('-')[0]
-        else:
-            cleaned_map_name = current_map
-        self.memo_overlay.load_and_show(cleaned_map_name, mode)
+        try:
+            current_commander = game_state_service.get_player_commander()
+            commander_zh = get_commander_display_name(current_commander, "zh")
+        except Exception:
+            commander_zh = None
+            self.logger.debug("无法获取指挥官，使用默认笔记", exc_info=True)
+
+        self.logger.info(f"触发 Memo 显示: 地图={current_map}, 指挥官={commander_zh or '未选择'}, 模式={mode}")
+        cleaned_map_name = current_map.split('-')[0]
+        self.memo_overlay.load_and_show(cleaned_map_name, mode, commander_name=commander_zh)
     
     def get_text(self, key):
         """获取多语言文本"""

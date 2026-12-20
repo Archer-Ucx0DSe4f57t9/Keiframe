@@ -21,6 +21,7 @@ from src.ui.main_window_layout import (
     get_control_font_size,
     get_top_layout_metrics,
 )
+from src.ui.commander_picker import CommanderPicker
 from src.ui.drag_grip import DragGrip
 from src.ui.main_window_menu import MainWindowMenuController
 
@@ -375,6 +376,8 @@ def setup_bottom_buttons(window):
     
     window.memo_btn = add_icon_button("📝", "笔记本")
     window.countdown_btn = add_icon_button("⏰", "自定义倒计时")
+    window.commander_btn = add_icon_button("", "")
+    window.commander_picker = CommanderPicker(window.commander_btn)
 
     # 时间栏保留完整的倒计时和版本按钮区域，过窄时改用底栏右端。
     window.drag_grip = DragGrip(window.main_container)

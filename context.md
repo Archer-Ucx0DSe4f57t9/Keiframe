@@ -51,6 +51,7 @@ KeiFrame 是《星际争霸 II》合作模式的局内信息辅助工具。它�
 `src.game_state_service.state` 是运行时共享事实的中心，包括：
 
 - `game_time`、`current_game_id`、`is_in_game` 和 `current_selected_map`。
+- `is_loading` 标记 6119 加载界面。仅对前台、接近 16:9 的加载画面识别左侧指挥官，连续三帧确认后静默写入英文名 `player_commander` 和种族 `player_race`。加载帧不进入局内共享截图。点击底栏「当前指挥官」图标可在双排面板中手动选择，再次点击已选头像可取消，本轮不再自动覆盖。进入对局保留结果，退局、取消加载或新一轮加载时清空。
 - `enemy_race`、`active_mutators`、`troop` 与确认后的 canonical English `enemy_composition`。
 - `latest_screenshot`、时间戳、缩放信息和截图锁。
 - `message_presenter_triggered` 与 `app_closing` 生命周期标志。
