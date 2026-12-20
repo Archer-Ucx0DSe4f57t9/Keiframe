@@ -9,7 +9,7 @@ import numpy as np
 
 from src.db.research_icon_catalog import ResearchCatalog, ResearchEntry
 from src.game_readers.research_queue_icons import extract_queue_icons
-from tools.research_catalog.__main__ import ImportWindow, qt
+from tools.research_catalog.__main__ import COMMANDERS, ImportWindow, qt, research_presets
 
 
 def example_frame():
@@ -26,6 +26,43 @@ class ImportTests(unittest.TestCase):
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = qt.QApplication.instance() or qt.QApplication([])
+
+    def test_research_times(self):
+        times = ImportWindow().times
+        self.assertEqual(set(times), {c.canonical_en for c in COMMANDERS})
+        for commander in COMMANDERS:
+            presets = research_presets(commander, times)
+            self.assertTrue(all(name.strip() and type(s) is int and 1 <= s <= 86400
+                                for name, s in presets.items()))
+            expected = [120, 140, 160, 180, 200] if commander.canonical_en == "Tychus" else [160, 190, 220]
+            for kind in ("攻击", "防御"):
+                self.assertEqual([v for k, v in presets.items() if k.startswith(kind)], expected)
+        self.assertEqual([times["Karax"][f"太阳能效率 {i} 级"] for i in (1, 2, 3)], [90, 120, 180])
+        self.assertEqual(times["Vorazun"]["Blink (Stalker)"], 60)
+        self.assertEqual(times["Vorazun"]["Blink (Dark Templar)"], 90)
+
+    def test_preset_only_updates_selected_row_and_keeps_manual_edits(self):
+        window = ImportWindow()
+        window.load_frame(example_frame())
+        picker = window.table.cellWidget(1, 4)
+        self.assertFalse(picker.isEnabled())
+        window.commander.setCurrentText("凯拉克斯 · Karax")
+        self.assertFalse(window.dirty)
+        window.building.setText("暮光议会")
+        window.table.item(0, 2).setText("手填")
+        picker.activated.emit(picker.findText("Reconstruction　90 秒"))
+        self.assertTrue(window.dirty)
+        self.assertEqual([(e.name, e.seconds) for e in window.collect_entries()],
+                         [("手填", 60), ("Reconstruction", 90)])
+        window.table.cellWidget(1, 3).setValue(75)
+        window.commander.setCurrentText("泰凯斯 · Tychus")
+        self.assertEqual(window.collect_entries()[1].seconds, 75)
+        self.assertEqual(picker.findText("Reconstruction　90 秒"), -1)
+        window.load_frame(example_frame())
+        picker = window.table.cellWidget(0, 4)
+        picker.activated.emit(picker.findText("攻击 5 级　200 秒"))
+        self.assertEqual(window.table.cellWidget(0, 3).value(), 200)
+        self.assertEqual(window.table.item(1, 2).text(), "")
 
     def test_slots_and_geometry(self):
         frame = example_frame()

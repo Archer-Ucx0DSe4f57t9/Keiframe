@@ -3,7 +3,7 @@
 import os
 
 from PyQt5.QtCore import QObject, QPoint, QRect, QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QIcon, QPixmap
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import QApplication, QFrame, QGridLayout, QPushButton
 
 from src import game_state_service
@@ -51,9 +51,8 @@ class CommanderPickerPopup(QFrame):
         self.setObjectName("commanderPopup")
         self.setStyleSheet("""
             QFrame#commanderPopup {
-                background-color: rgba(38, 38, 38, 245);
-                border: 1px solid rgba(120, 120, 120, 120);
-                border-radius: 4px;
+                background-color: transparent;
+                border: 1px solid transparent;
             }
             QPushButton {
                 background-color: transparent;
@@ -80,6 +79,13 @@ class CommanderPickerPopup(QFrame):
             layout.addWidget(button, row - 1, column - 1)
             self.buttons[entry.canonical_en] = button
         self.setFixedSize(self.sizeHint())
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 180))
+        painter.drawRoundedRect(self.rect(), 10, 10)
 
     def highlight(self, current):
         for name, button in self.buttons.items():

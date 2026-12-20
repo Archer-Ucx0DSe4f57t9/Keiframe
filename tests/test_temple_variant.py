@@ -25,6 +25,7 @@ class TempleVariantTests(unittest.TestCase):
         for context in (
             patch.object(variants, "red_dot_detector", self.detector),
             patch.object(self.detector, "start_worker"),
+            patch.object(variants.PortraitMonitor, "start"),
             patch.multiple(variants.game_state_service.state, enemy_race=None, is_in_game=True),
             patch("time.perf_counter", return_value=0.0),
         ):
@@ -191,9 +192,10 @@ class TempleVariantTests(unittest.TestCase):
                             dot, = result["detections"]
                             self.assertEqual(dot["first_seen"], onset / 8)
                             self.assertEqual(dot["confirmed_by"], "bright_contraction")
-                    if i >= starts[0]:
-                        second = 189 + bisect_right(starts, i)
-                        frames.append((second, canonical[807:1066, 27:291].copy()))
+                    # Include two pre-roll seconds at the observed ~6 frames/game second.
+                    if i >= starts[0] - 12:
+                        second = 187 + bisect_right((starts[0]-12, starts[0]-6, *starts), i)
+                        frames.append((second, canonical))
             finally:
                 capture.release()
                 self.detector.stop_monitor(full_map)
@@ -201,11 +203,7 @@ class TempleVariantTests(unittest.TestCase):
                 for phase in range(stride):
                     for clock in ("aligned", "skipped", "poll_delay"):
                         with self.subTest(name=name, stride=stride, phase=phase, clock=clock):
-                            pending = self.replay(frames, stride, phase, clock, branch, race)
-                            if clock != "poll_delay":
-                                self.assertEqual(pending, name == "TempleBBlizzardZerg" and stride == 4 and phase < 2)
-                            elif race is None or stride == 1:
-                                self.assertEqual(pending, name == "3840TempleA" and stride == 4 and phase in (1, 2))
+                            self.replay(frames, stride, phase, clock, branch, race)
 
     def replay(self, frames, stride, phase, clock, branch, race):
         # Exercise the production shared-frame reader and map switch, starting from B.
@@ -219,13 +217,14 @@ class TempleVariantTests(unittest.TestCase):
         combo.setCurrentIndex.side_effect = select
         resolver = variants.MapVariantAutoResolver(SimpleNamespace(combo_box=combo))
         resolver._show_variant_message = Mock()
-        screen = np.zeros((1080, 1920, 3), np.uint8)
         state = variants.game_state_service.state
         base = self.detector._last_processed_screenshot_ts + 2
-        with patch.multiple(state, latest_screenshot=screen, screenshot_game_second=None,
-                            screenshot_captured_at=base, enemy_race=None), patch("time.perf_counter") as now:
+        with (patch.object(resolver, "_resolve_temple_evidence", wraps=resolver._resolve_temple_evidence) as resolve,
+              patch.multiple(state, latest_screenshot=None, screenshot_game_second=None,
+                             screenshot_captured_at=base, enemy_race=None),
+              patch("time.perf_counter") as now):
             previous = None
-            for index, (second, minimap) in enumerate(frames):
+            for index, (second, frame) in enumerate(frames):
                 now.return_value = base + index / 8
                 api = frames[max(0, index - 2)][0] if clock == "poll_delay" else second
                 if clock != "aligned" and api == 196:
@@ -234,20 +233,24 @@ class TempleVariantTests(unittest.TestCase):
                     resolver.update(api, True)
                     previous = api
                 if index % stride == phase:
-                    screen[807:1066, 27:291] = minimap
+                    state.latest_screenshot = frame
                     state.screenshot_captured_at = now.return_value
                     state.screenshot_game_second = api
+                    if api <= 199 and not resolver.resolved_rule_ids:
+                        resolver.portrait._process_once()
                     self.detector._process_once()
             resolver.update(207, True)
-            pending = resolver._temple_pending is not None
-            if pending:
-                self.assertEqual(combo.currentText(), variants.TEMPLE_MAPS[1])
-                self.assertIn("待识别敌方种族", resolver._show_variant_message.call_args.args[0])
-                if race is None:
-                    return True
-                state.enemy_race = race
-                resolver.review_temple_race()
+            self.assertIsNone(resolver._temple_pending)
+            resolve.assert_called_once()
+            dot, _, portrait = resolve.call_args.args[1]
+            self.assertEqual((portrait.branch, portrait.grade), (branch, "strong"), portrait)
+            self.assertTrue(dot, "Missing red dot")
+            low, high = dot["previous_empty_second"], dot["first_game_second"]
+            if low <= 199 <= high:
+                if race:
+                    self.assertEqual(variants.classify_temple_onset(low, high, race), branch)
+            else:
+                self.assertEqual(variants.classify_temple_onset(low, high), branch)
         self.assertEqual(combo.currentText(), "往日神庙-" + branch)
         self.assertEqual(combo.setCurrentIndex.call_count, int(branch == "A"))
         self.assertIn("匹配庙 " + branch, resolver._show_variant_message.call_args.args[0])
-        return pending

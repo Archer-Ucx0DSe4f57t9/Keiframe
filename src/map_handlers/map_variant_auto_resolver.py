@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Dict, Optional, Tuple, Set, Any
 
 from src import game_state_service
+from src.game_readers.dialogue_portrait_detector import PortraitMonitor
 from src.game_readers.minimap_red_dot_detector import (
     red_dot_detector,
     MinimapRedDotDetector,
@@ -50,6 +51,83 @@ class MapVariantRule:
 
 TEMPLE_RULE_ID = "temple_of_the_past_red_dot_branch"
 TEMPLE_MAPS = ("往日神庙-A", "往日神庙-B")
+
+
+PORTRAIT_START = 188
+PORTRAIT_END = 199
+MIN_PRESENT_SECONDS = 3
+STRONG_PORTRAIT = {"A": 2.5, "B": 2.0}
+WEAK_PORTRAIT = 0.5
+STRONG_DOT = 1.5
+DECISION_MARGIN = 0.5
+
+
+@dataclass(frozen=True)
+class PortraitEvidence:
+    branch: Optional[str]
+    grade: str
+    weight: float
+    coverage: Tuple[int, ...]
+    runs: Tuple[int, ...]
+    events: Tuple[Tuple[int, str], ...]
+    unavailable: Optional[str]
+
+
+def classify_temple_portrait(samples, unavailable=None):
+    """Last active state per second, retaining transitions within each second."""
+    states = {}
+    events = []
+    absent_seen = renewed = off_seen = False
+    fresh_late = set()
+    for sample in samples:
+        sec = sample.second
+        states[sec] = sample.present
+        if sample.event:
+            events.append((sec, sample.event))
+        if sample.event == "off":
+            off_seen = True
+        elif sample.event == "on":
+            if sec in (190, 191) and off_seen:
+                renewed = True
+            if sec >= 195 and absent_seen:
+                fresh_late.add(sec)
+        if not sample.present:
+            absent_seen = True
+
+    def window(start, end):
+        coverage = longest = run = 0
+        for sec in range(start, end + 1):
+            coverage += sec in states
+            if not states.get(sec):
+                run = 0  # absent and unobserved both break continuity
+            elif (sec, "on") in events:
+                run = 1
+            else:
+                run += 1
+            longest = max(longest, run)
+        return coverage, longest
+
+    coverage, runs = zip(window(PORTRAIT_START, 189), window(190, 194), window(195, PORTRAIT_END))
+
+    def vote(branch=None, grade="abstain"):
+        weight = WEAK_PORTRAIT if branch else 0.0
+        if grade == "strong":
+            weight = STRONG_PORTRAIT[branch]
+        return PortraitEvidence(branch, grade, weight, coverage, runs, tuple(events), unavailable)
+
+    if unavailable or coverage[1] < MIN_PRESENT_SECONDS or not any(states.values()):
+        return vote()
+    residual = runs[0] and not (states.get(193) and states.get(194) or renewed)
+    if runs[1] >= MIN_PRESENT_SECONDS:
+        return vote() if residual else vote("B", "strong")
+    late_run = max((window(sec, 199)[1] for sec in fresh_late), default=0)
+    if late_run >= MIN_PRESENT_SECONDS:
+        return vote("A", "strong")
+    if late_run >= 2:
+        return vote("A", "weak")
+    if runs[1] >= 2 and not residual and not runs[2]:
+        return vote("B", "weak")
+    return vote()
 
 
 def classify_temple_onset(low, high, race=None):
@@ -120,11 +198,11 @@ RULES: Tuple[MapVariantRule, ...] = (
 
 class MapVariantAutoResolver:
     """
-    根据小地图红点自动选择地图分支。
+    根据小地图红点和神庙对话头像自动选择地图分支。
 
     只负责：
     1. 根据当前地图和游戏时间启动 monitor。
-    2. 读取 red_dot_detector 的结果。
+    2. 读取后台识别器的结果。
     3. 决定切换到哪个地图分支。
     4. 调用 message_presenter 提示最终选择结果。
 
@@ -155,6 +233,7 @@ class MapVariantAutoResolver:
 
         self.monitor_ids: Dict[str, str] = {}
         self._temple_pending = None
+        self.portrait = PortraitMonitor(game_state_service.state, PORTRAIT_START, PORTRAIT_END)
         self._closed = False
         self.last_results: Dict[str, Dict[str, Any]] = {}
 
@@ -195,10 +274,12 @@ class MapVariantAutoResolver:
         self._closed = True
         self.stop_all_monitors()
         self._hide_variant_message()
+        self.portrait.shutdown()
         red_dot_detector.stop_worker()
 
     def map_changed(self, previous, current):
         if previous in TEMPLE_MAPS and current not in TEMPLE_MAPS:
+            self.portrait.reset()
             self._stop_monitor_for_rule(TEMPLE_RULE_ID)
             self._temple_pending = None
             self.last_results.pop(TEMPLE_RULE_ID, None)
@@ -249,6 +330,10 @@ class MapVariantAutoResolver:
         if rule.rule_id in self.resolved_rule_ids:
             return False
 
+        if (rule.rule_id == TEMPLE_RULE_ID and PORTRAIT_START <= current_seconds <= PORTRAIT_END
+                and self._temple_pending is None):
+            self.portrait.start()
+
         # 还没到窗口
         if current_seconds < rule.start_second:
             return False
@@ -282,6 +367,7 @@ class MapVariantAutoResolver:
         return self._decide_after_window_end(rule)
 
     def stop_all_monitors(self) -> None:
+        self.portrait.reset()
         self._temple_pending = None
         for rule_id, monitor_id in list(self.monitor_ids.items()):
             try:
@@ -349,6 +435,8 @@ class MapVariantAutoResolver:
     def _update_temple(self, rule, current_seconds):
         evidence = self._temple_pending
         if evidence is None:
+            if current_seconds > PORTRAIT_END:
+                self.portrait.stop()
             if rule.rule_id not in self.monitor_ids and current_seconds <= rule.end_second:
                 self._start_monitor(rule)
             monitor_id = self.monitor_ids.get(rule.rule_id)
@@ -356,16 +444,20 @@ class MapVariantAutoResolver:
             detections = result.get("detections", [])
             if not detections and current_seconds <= rule.end_second:
                 return False
+            portrait = classify_temple_portrait(*self.portrait.snapshot())
+            if current_seconds <= PORTRAIT_END and not portrait.unavailable and portrait.grade != "strong":
+                return False
             self.logger.info(
                 "神庙采样 frames=%s last_second=%s max_gap=%.3f detections=%d status=%s",
                 result.get("frame_updates", 0), result.get("last_second"),
                 result.get("max_gap", 0.0), len(detections), result.get("reason"),
             )
-            evidence = (detections[0] if detections else {}, result.get("max_gap", 0.0))
+            evidence = (detections[0] if detections else {}, result.get("max_gap", 0.0), portrait)
         return self._resolve_temple_evidence(rule, evidence)
 
     def _resolve_temple_evidence(self, rule, evidence):
-        dot, max_gap = evidence
+        dot, max_gap, portrait = evidence
+        wait_race = False
         low = dot.get("previous_empty_second")
         high = dot.get("first_game_second")
         start = dot.get("coverage_start_second")
@@ -383,30 +475,59 @@ class MapVariantAutoResolver:
                 reason = "早段采样不足"
             if covered and 194 <= low <= 199 <= high <= 204:
                 if race not in ("Protoss", "Terran", "Zerg"):
-                    if self._temple_pending is None:
-                        self._temple_pending = evidence
-                        self._stop_monitor_for_rule(rule.rule_id)
-                        self._show_variant_message(
-                            f"神庙首波时间接近分界，暂用{self._get_current_map_name()}，待识别敌方种族后复核"
-                        )
-                        self.logger.info("神庙等待种族复核 onset=%s-%s confirmed=%s max_gap=%.3f",
-                                         low, high, dot.get("confirmed_game_second"), max_gap)
-                    return False
-                target = classify_temple_onset(low, high, race)
-                reason = "种族复核" if target else "首波时间区间与种族不匹配"
+                    wait_race = portrait.grade != "strong"
+                    reason = "红点分界待复核"
+                else:
+                    target = classify_temple_onset(low, high, race)
+                    reason = "种族复核" if target else "首波时间区间与种族不匹配"
+
+        if wait_race and self._temple_pending is not None:
+            return False
+        self._stop_monitor_for_rule(rule.rule_id)
+        self.portrait.reset()
+        dot_weight = STRONG_DOT if target else 0.0
+        scores = {"A": 0.0, "B": 0.0}
+        if target:
+            scores[target] += dot_weight
+        if portrait.branch:
+            scores[portrait.branch] += portrait.weight
+        conflict = bool(target and portrait.grade == "strong" and target != portrait.branch)
+        choice = None
+        if not wait_race and abs(scores["A"] - scores["B"]) >= DECISION_MARGIN:
+            choice = max(scores, key=scores.get)
+        if conflict:
+            decision = "头像与红点不一致，按头像"
+        elif target and target == portrait.branch:
+            decision = "头像与红点一致，"
+        elif target:
+            decision = reason
+        elif choice:
+            decision = "按头像"
+        else:
+            decision = reason
+
+        self.logger.info(
+            "神庙分支 onset=%s-%s confirmed=%s coverage_start=%s empty_seconds=%s max_gap=%.3f "
+            "race=%s dot=%s dot_weight=%.1f dot_reason=%s portrait=%s score_A=%.1f score_B=%.1f "
+            "conflict=%s target=%s reason=%s",
+            low, high, dot.get("confirmed_game_second"), start, dot.get("prior_empty_seconds"),
+            max_gap, race, target, dot_weight, reason, portrait, scores["A"], scores["B"],
+            conflict, choice, decision,
+        )
+        if wait_race:
+            self._temple_pending = evidence
+            self._show_variant_message(
+                f"神庙首波时间接近分界，暂用{self._get_current_map_name()}，待识别敌方种族后复核"
+            )
+            return False
 
         self._temple_pending = None
-        self._stop_monitor_for_rule(rule.rule_id)
         self.resolved_rule_ids.add(rule.rule_id)
-        self.logger.info("神庙分支 onset=%s-%s confirmed=%s coverage_start=%s empty_seconds=%s "
-                         "max_gap=%.3f race=%s target=%s reason=%s",
-                         low, high, dot.get("confirmed_game_second"), start, dot.get("prior_empty_seconds"),
-                         max_gap, race, target, reason)
-        if target is None:
-            self._show_variant_message(f"神庙{reason}，暂用{self._get_current_map_name()}")
+        if choice is None:
+            self._show_variant_message(f"神庙{reason}，头像证据不足，暂用{self._get_current_map_name()}")
             return False
-        switched = self._switch_map(f"往日神庙-{target}")
-        self._show_variant_message(f"神庙{reason}匹配庙 {target}")
+        switched = self._switch_map(f"往日神庙-{choice}")
+        self._show_variant_message(f"神庙{decision}匹配庙 {choice}")
         return switched
 
     def _get_result(self, rule: MapVariantRule) -> Optional[Dict[str, Any]]:

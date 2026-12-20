@@ -1,5 +1,6 @@
 """Run from the repository root: python -m tools.research_catalog"""
 
+import json
 import math
 import sqlite3
 import sys
@@ -10,8 +11,22 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets as qt
 
 from src.db.research_icon_catalog import ResearchCatalog, ResearchEntry
+from src.game_readers.commander_catalog import COMMANDERS
 from src.game_readers.research_queue_icons import extract_queue_icons
 from src.utils.fileutil import get_project_root
+
+
+def research_presets(commander, times):
+    if commander is None:
+        return {}
+    name = commander.canonical_en
+    presets = times[name].copy()
+    levels = (120, 140, 160, 180, 200) if name == "Tychus" else (160, 190, 220)
+    kinds = ("攻击", "防御", "护盾") if commander.race == "Protoss" else ("攻击", "防御")
+    for kind in kinds:
+        for level, seconds in enumerate(levels, 1):
+            presets[f"{kind} {level} 级"] = seconds
+    return presets
 
 
 def pixmap(image):
@@ -70,6 +85,14 @@ class ImportWindow(qt.QWidget):
         layout.addWidget(self.preview)
         metadata = qt.QHBoxLayout()
         layout.addLayout(metadata)
+        self.times = json.loads(Path(__file__).with_name("research_times.json").read_text(encoding="utf-8"))
+        self.commander = qt.QComboBox()
+        self.commander.addItem("选择指挥官")
+        for commander in COMMANDERS:
+            self.commander.addItem(f"{commander.display_zh} · {commander.canonical_en}", commander)
+        self.commander.setToolTip("仅筛选科技预设，切换指挥官时请另选对应图库")
+        self.commander.currentIndexChanged.connect(self.refresh_presets)
+        metadata.addWidget(self.commander)
         metadata.addWidget(qt.QLabel("本批所属建筑"))
         self.building = qt.QLineEdit()
         self.building.textEdited.connect(self.mark_dirty)
@@ -77,8 +100,11 @@ class ImportWindow(qt.QWidget):
         self.bulk = seconds_box(60)
         metadata.addWidget(self.bulk)
         button("游戏秒 → 勾选项", self.apply_duration, metadata)
-        self.table = qt.QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["录入 / 槽位", "裁片", "科技名称（含等级）", "研发时间（游戏秒）"])
+        self.table = qt.QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["录入 / 槽位", "裁片", "科技名称（含等级）", "研发时间（游戏秒）", "科技预设"])
+        self.table.horizontalHeader().moveSection(4, 2)
+        self.table.setColumnWidth(4, 170)
+        self.table.setColumnWidth(3, 150)
         self.table.horizontalHeader().setSectionResizeMode(2, qt.QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.itemChanged.connect(self.mark_dirty)
@@ -91,7 +117,29 @@ class ImportWindow(qt.QWidget):
         self.status = qt.QLabel("尚未选择图库。未勾选的槽位不会保存。")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.resize(760, 680)
+        self.resize(920, 680)
+
+    def refresh_presets(self):
+        commander = self.commander.currentData()
+        presets = research_presets(commander, self.times)
+        for row in range(self.table.rowCount()):
+            picker = self.table.cellWidget(row, 4)
+            picker.clear()
+            picker.setEnabled(bool(presets))
+            picker.addItem("先选指挥官" if not presets else
+                           "通用攻防预设" if not self.times[commander.canonical_en] else "选择科技…")
+            for name, seconds in presets.items():
+                picker.addItem(f"{name}　{seconds} 秒", (name, seconds))
+            picker.view().setMinimumWidth(picker.view().sizeHintForColumn(0) + 36)
+
+    def apply_preset(self, row, index):
+        if index <= 0:
+            return
+        picker = self.table.cellWidget(row, 4)
+        name, seconds = picker.itemData(index)
+        self.table.item(row, 2).setText(name)
+        self.table.cellWidget(row, 3).setValue(seconds)
+        picker.setCurrentIndex(0)
 
     def mark_dirty(self, *_):
         self.dirty = bool(self.samples)
@@ -180,8 +228,12 @@ class ImportWindow(qt.QWidget):
             duration = seconds_box(self.bulk.value())
             duration.valueChanged.connect(self.mark_dirty)
             self.table.setCellWidget(row, 3, duration)
+            picker = qt.QComboBox()
+            picker.activated.connect(lambda index, r=row: self.apply_preset(r, index))
+            self.table.setCellWidget(row, 4, picker)
             self.table.setRowHeight(row, 50)
             self.samples.append(cv2.imencode(".png", icon.image)[1].tobytes())
+        self.refresh_presets()
         self.dirty = False
 
     def checked_rows(self):

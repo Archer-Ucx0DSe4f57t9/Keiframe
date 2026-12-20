@@ -17,7 +17,7 @@ KeiFrame 是一个面向《星际争霸 II》合作模式的 Windows 桌面辅�
 - 中英文白字人口识别各有独立的 V3 字形质心模型，支持原生客户端区 1920×1080、2560×1440 和 3840×2160；其他尺寸的英文界面沿用旧模板匹配。
 - 对“净网行动”按游戏语言选择中文 frozen OCR 或英文 legacy OCR；中文根据 SC2 客户端宽度自动选择 1920、2560 或 3840 Runtime。
 - “死亡摇篮”在中、英文游戏界面中均可追踪偷车。局内超过 1:00 后，程序读取右上角目标倒计时，确认 7～9 分钟加时后，在游戏时间右侧用黄色显示下一波偷车倒计时，并在剩余 30 个游戏秒时弹出提醒。提前进入下一阶段时切换波次，常规数据库时间线照常运行。
-- “往日神庙”结合 6119 游戏时间与首波小地图红点的出现时机自动选择 A/B。遇到时间分界会先提示，并在识别敌方种族后复核；采样不足时沿用当前分支。“虚空撕裂”按指定区域的红点选择左/右。两图均可手动覆盖。
+- “往日神庙”结合左侧对话头像框和首波小地图红点的出现时间自动选择 A/B。两项强证据冲突时按头像选择并提示。头像不可用时沿用红点判断，遇到 3:19 分界再按敌方种族复核。“虚空撕裂”按指定区域的红点选择左/右。两图均可手动覆盖。
 - 提供设置窗口、全局快捷键、系统托盘和可锁定的置顶窗口。
 
 ## 运行要求
@@ -101,6 +101,15 @@ Keiframe/
 
 ## 验证
 
+主程序从 `resources/templates/dialogue_portrait/portrait_templates.npz` 加载头像框模板。离线工具重建的模板只写入测试目录。以下命令使用本地的 `ref/`、`pos/`、`neg/` 截图目录，分别重建三族模板、评估全部标注截图和验证防抖等行为。截图不随仓库分发。
+
+```powershell
+$portrait = "tests/dialogue box avatar recognition"
+python "$portrait/build_templates.py"
+python "$portrait/eval_portrait.py"
+python -m unittest discover -s "$portrait" -p "test_portrait.py"
+```
+
 文档或纯 Python 修改完成后，至少运行：
 
 ```powershell
@@ -111,9 +120,12 @@ python -m unittest discover -s tests -p "test_malwarfare_3840_integration.py"
 python -m unittest discover -s tests -p "test_cradle_of_death_*.py"
 python -m unittest discover -s tests -p "test_minimap_red_dot_pulse.py"
 python -m unittest discover -s tests -p "test_temple_variant.py"
+python -m unittest discover -s tests -p "test_dialogue_portrait_detector.py"
 python -m unittest tools.cod_countdown.test_reader
 git diff --check
 ```
+
+将环境变量 `SC2_TEMPLE_RECORDINGS` 指向含 12 段标注 MP4 的目录后，神庙测试还会回放不同采样步长、相位和时钟偏差下的双证据判断。
 
 不要直接运行无筛选的 `unittest discover` 或 `pytest tests`：`tests/` 中包含依赖真实窗口、6119 API、截图样本或人工观察的调试脚本。
 图像识别、DPI、全局快捷键和覆盖层位置仍需要在 Windows 与实际游戏环境中手工验证。测试时应记录分辨率、Windows 缩放、游戏语言、ROI 和识别阈值。

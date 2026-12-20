@@ -96,6 +96,15 @@ class CommanderPickerTests(unittest.TestCase):
         self.assert_avatar("unknown.png", "未选择")
         self.window.logger.error.assert_not_called()
 
+    def test_popup_background(self):
+        self.button.click()
+        image = self.popup.grab().toImage()
+        self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+        # 在两排头像之间取样，避免读到图标或按钮边框。
+        color = image.pixelColor(image.width() // 2, image.height() // 2)
+        self.assertEqual(color.getRgb()[:3], (0, 0, 0))
+        self.assertTrue(0 < color.alpha() < 255)
+
     def test_grid_and_dismissal(self):
         QTest.mouseClick(self.button, Qt.LeftButton)
         self.assertTrue(self.popup.isVisible())
