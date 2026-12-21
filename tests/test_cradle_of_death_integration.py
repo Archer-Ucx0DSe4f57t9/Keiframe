@@ -160,6 +160,50 @@ class CradleRuntimeTest(unittest.TestCase):
         update_game_time(self.window)
         self.window.cradle_handler.waves.on_phase_started(1, 180)
 
+    def test_storm_pool_repredicts_same_tick_and_keeps_warning_state(self):
+        window = self.window
+        state = window.game_state
+        data = [{"time": {"label": label}, "event": tier, "army": tier,
+                 "sound": "", "hero": "旧值"}
+                for label, tier in [("04:00", "T1"), ("06:00", "T2"), ("09:00", "T3")]]
+        with patch.object(map_loader, "load_map_by_name", return_value=data):
+            map_loader.handle_map_selection(window, "死亡摇篮")
+        handler = window.cradle_handler
+        handler.waves.reset()
+        handler._events.put({"phase": 1, "phase_start_game_second": 342})
+        state.game_time = 515
+        update_game_time(window)
+        normal = window.toast_manager.map_alerts["map_event_2"]
+        theft = window.toast_manager.map_alerts["cradle_of_death_phase_1_wave_1"]
+        self.assertNotIn("风暴", normal.update_message.call_args.args[0])
+        self.assertNotIn("风暴", theft.update_message.call_args.args[0])
+
+        state.active_mutators = ["HeroesFromtheStorm"]
+        update_game_time(window)
+        self.assertIn("风暴预计: 技", theft.update_message.call_args.args[0])
+        self.assertIn("风暴预计: 诺", normal.update_message.call_args.args[0])
+        self.assertEqual(window.table_area.item(2, 1).text(), "T3 [诺]")
+        self.assertEqual(window.table_area.item(2, 4).text(), "诺")
+        self.assertIn("诺娃", window.table_area.item(2, 1).toolTip())
+        self.assertNotIn("旧值", normal.update_message.call_args.args[0])
+
+        state.game_time = 531
+        update_game_time(window)
+        self.assertEqual(window.table_area.item(2, 4).text(), "诺")
+        # Confirmation at 531 backdates the jump to 529, before the 530 steal.
+        handler._events.put({"phase": 2, "phase_start_game_second": 529})
+        update_game_time(window)
+        self.assertIs(normal, window.toast_manager.map_alerts["map_event_2"])
+        self.assertEqual(window.table_area.item(2, 4).text(), "技诺")
+        self.assertIn("风暴预计: 技诺", normal.update_message.call_args.args[0])
+        self.assertIsNone(normal.update_message.call_args.kwargs["sound_filename"])
+        self.assertEqual(handler.waves.get_wave_states()[0]["status"], "cancelled_by_next_phase")
+        AppRuntime(window).reset_game_info()
+        self.assertEqual(window.table_area.item(2, 1).text(), "T3")
+        self.assertEqual(window.table_area.item(2, 4).text(), "旧值")
+        self.assertEqual(window.table_area.item(2, 1).toolTip(), "")
+        window.logger.error.assert_not_called()
+
     def test_wave_label_from_confirmation_through_last_wave(self):
         window = self.window
         label = window.countdown_label
@@ -250,7 +294,9 @@ class CradleRuntimeTest(unittest.TestCase):
     def check_cleanup(self, method):
         window = self.window
         window.game_state.game_time = 350
+        window.game_state.active_mutators = ["HeroesFromtheStorm"]
         update_game_time(window)
+        self.assertIn("[雷泰德]", window.table_area.item(0, 1).text())
         handler = window.cradle_handler
         self.assertTrue(handler._thread.is_alive())
         runtime = AppRuntime(window)
@@ -267,6 +313,8 @@ class CradleRuntimeTest(unittest.TestCase):
         if method != "reset_game_info":
             update_game_time(window)
             self.assertIsNone(window.cradle_handler)
+            self.assertFalse(window.toast_manager.map_alerts)
+        self.assertEqual(window.table_area.item(0, 1).text(), "固定波次")
 
     def test_reset_game_info(self):
         self.check_cleanup("reset_game_info")

@@ -36,7 +36,7 @@ def stop_cradle_of_death(window):
     handler.shutdown()
 
 
-def update_cradle_of_death(window):
+def prepare_cradle_of_death(window):
     if getattr(window, "_cradle_tracking_closed", False):
         return
     state = window.game_state
@@ -65,7 +65,13 @@ def update_cradle_of_death(window):
         window.cradle_handler = handler
         with state.screenshot_lock:
             state.cradle_capture = handler
-    return handler.update(int(state.game_time), state.enemy_race)
+    return handler
+
+
+def update_cradle_of_death(window):
+    handler = prepare_cradle_of_death(window)
+    if handler is not None:
+        return handler.update(int(window.game_state.game_time), window.game_state.enemy_race)
 
 
 def create_malwarfare_handler(game_state):
@@ -196,7 +202,14 @@ def handle_map_selection(window, map_name):
     # 根据地图名称实例化正确的事件管理器
     if map_name == '净网行动':
         window.logger.info("检测到特殊地图 '净网行动'，正在启用 MalwarfareEventManager。")
-        window.map_event_manager = MapwarfareEventManager(window.table_area, window.toast_manager, window.logger)
+        # Recognition can repopulate this same table midway through a node.
+        if (getattr(window, "is_map_Malwarfare", False)
+                and getattr(window, "map_event_manager", None) is not None):
+            window.map_event_manager.last_seconds = -1
+        else:
+            window.map_event_manager = MapwarfareEventManager(
+                window.table_area, window.toast_manager, window.logger
+            )
         window.is_map_Malwarfare = True
         
         desired_language = str(config.current_game_language).lower()
@@ -314,6 +327,8 @@ def handle_map_selection(window, map_name):
         
         map_data = load_map_by_name(window.maps_db, map_name)
         if map_data:
+            if not window.is_map_Malwarfare:
+                window.map_event_manager.set_storm_timeline(map_name, map_data)
             window.logger.info(f'成功从数据库读取地图数据: {map_name}，记录数: {len(map_data)}')
             # 清空表格现有内容
             window.table_area.setRowCount(0)

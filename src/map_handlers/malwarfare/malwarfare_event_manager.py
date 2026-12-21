@@ -6,6 +6,8 @@ from src import config, game_state_service
 from src.game_readers.enemy_composition_unit_advisor import (
     get_enemy_composition_unit_advisor,
 )
+from src.map_handlers.storm_heroes import Wave, describe, forecast, storm_active
+
 
 class MapwarfareEventManager:
     def __init__(self, table_area, toast_manager, logger, advisor=None):
@@ -32,6 +34,50 @@ class MapwarfareEventManager:
             )
             self.enemy_composition_unit_advisor = None
         self._advisor_error_logged = False
+        self._storm_history = {}
+        self._last_mission_second = None
+        self._storm_active = False
+
+    def reset_storm(self):
+        self._storm_history.clear()
+        self.last_count = self.last_seconds = -1
+        self._storm_active = False
+        for row in range(self.table_area.rowCount()):
+            item = self.table_area.item(row, 2)
+            if item:
+                item.setToolTip("")
+
+    def _predict_storm(self, current_count, remaining, now):
+        # Countdown pauses do not pause the mission clock. Keep only elapsed
+        # triggers; re-project the rest from each new OCR reading.
+        first_key = "first"
+        upcoming = []
+        for row in range(self.table_area.rowCount()):
+            count, time_item, event = (self.table_area.item(row, i) for i in range(3))
+            if not count or not time_item or not event:
+                continue
+            try:
+                node = int(count.text())
+                target = self._parse_time_to_seconds(time_item.text())
+            except ValueError:
+                continue
+            key = f"special_event_{row}"
+            if node == 0 and "3:36" in event.text():
+                first_key = key
+            if node != current_count or node == 0 or not event.text().upper().startswith("T"):
+                continue
+            due = now + remaining - target
+            if due < 0 or key in self._storm_history:
+                continue
+            wave = Wave(due + 8, key)
+            if remaining <= target:
+                self._storm_history[key] = wave
+            else:
+                upcoming.append(wave)
+        if not self._storm_active:
+            return {}
+        # 03:36 first attack plus ten seconds of warp-in.
+        return forecast([Wave(226, first_key), *self._storm_history.values(), *upcoming])
 
     def _get_attention_units(self, army_text):
         """Return optional unit advice using only the army-column text."""
@@ -71,15 +117,21 @@ class MapwarfareEventManager:
         :param is_in_game: 游戏屏幕对象，用于定位Toast
         """
         # 避免在同一秒内或相同count下重复执行
-        if self.last_count == current_count and int(current_countdown_seconds) == self.last_seconds:
+        active = storm_active(game_state_service.state.active_mutators)
+        now = int(game_state_service.state.game_time or 0)
+        if (self.last_count == current_count and int(current_countdown_seconds) == self.last_seconds
+                and active == self._storm_active and (not active or now == self._last_mission_second)):
             return
 
+        self._last_mission_second = now
+        self._storm_active = active
         self.last_count = current_count
         self.last_seconds = int(current_countdown_seconds)
         self.logger.debug(f'正在执行净网事件检查, count={current_count}, 倒计时={current_countdown_seconds:.2f}s')
         start_time = time.time()
 
         try:
+            heroes = self._predict_storm(current_count, self.last_seconds, now)
             next_event_row = -1
             min_future_diff = float('inf')
             last_passed_row_in_count = -1
@@ -153,12 +205,17 @@ class MapwarfareEventManager:
 
                     # 处理Toast提示
                     event_id = f"special_event_{row}"
+                    code = heroes.get(event_id)
+                    if event_item:
+                        event_item.setToolTip(describe(code) if code is not None else "")
                     if row_count == current_count:
                         time_diff = current_countdown_seconds - row_seconds
                         # 在指定时间窗口内显示或更新提示
                         if 0 < time_diff <= config.MAP_ALERT_SECONDS:
                             toast_message = f'余{int(time_diff):0>2}秒  ' + f"  {time_item.text()}\t{event_item.text()}" + (
                                 f"\t{army_item.text()}" if army_item and army_item.text() else "")
+                            if code is not None:
+                                toast_message += f"  风暴预计: {code or '无'}"
                             if army_item and army_item.text():
                                 attention_units = self._get_attention_units(
                                     army_item.text()

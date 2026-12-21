@@ -60,14 +60,20 @@ class CradleOfDeathMapHandler:
                 self._stopped = True
                 self._pending = None
 
-    def update(self, game_second, enemy_race):
-        """Qt thread. Always consume phase changes before refreshing due alerts."""
+    def consume_phases(self):
+        """Qt thread. Apply OCR events before predicting either kind of wave."""
         while True:
             try:
                 event = self._events.get_nowait()
             except Empty:
                 break
             self.waves.on_phase_started(event["phase"], event["phase_start_game_second"])
+
+    def update(self, game_second, enemy_race):
+        self.consume_phases()
+        return self.refresh_alerts(game_second, enemy_race)
+
+    def refresh_alerts(self, game_second, enemy_race):
         self.waves.update(game_second, True, enemy_race)
         return self.waves.get_next_wave_remaining_seconds(game_second)
 

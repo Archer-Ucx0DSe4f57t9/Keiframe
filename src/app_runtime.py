@@ -239,10 +239,16 @@ class AppRuntime:
             game_state_service.check_for_new_game_scheduler(progress_signal)
         )
 
+    def _reset_storm(self):
+        manager = getattr(self.window, "map_event_manager", None)
+        if manager is not None:
+            manager.reset_storm()
+
     def reset_game_info(self):
         window = self.window
 
         shared_sound_manager.reset()
+        self._reset_storm()
         map_loader.stop_cradle_of_death(window)
         window.logger.info("收到新游戏信号，正在重置识别器和游戏状态")
         if (
@@ -301,6 +307,7 @@ class AppRuntime:
 
         try:
             game_state_service.state.app_closing = True
+            self._reset_storm()
             shared_sound_manager.shutdown()
             if hasattr(window, "map_variant_auto_resolver"):
                 window.map_variant_auto_resolver.shutdown()
@@ -383,6 +390,7 @@ class AppRuntime:
             # This exit path may still receive a queued game timer tick.
             shared_sound_manager.shutdown()
             window._cradle_tracking_closed = True
+            self._reset_storm()
             if hasattr(window, "map_variant_auto_resolver"):
                 window.map_variant_auto_resolver.shutdown()
             map_loader.stop_cradle_of_death(window)

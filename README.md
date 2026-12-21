@@ -16,6 +16,7 @@ KeiFrame 是一个面向《星际争霸 II》合作模式的 Windows 桌面辅�
 - 提供自定义倒计时、地图笔记、泽拉图神器提醒和补给提醒。
 - 中英文白字人口识别各有独立的 V3 字形质心模型，支持原生客户端区 1920×1080、2560×1440 和 3840×2160；其他尺寸的英文界面沿用旧模板匹配。
 - 对“净网行动”按游戏语言选择中文 frozen OCR 或英文 legacy OCR；中文根据 SC2 客户端宽度自动选择 1920、2560 或 3840 Runtime。
+- 识别到“风暴英雄”后，地图提醒会显示预计出场的英雄。鼠标悬停在事件上可查看全名。第 10 个起用 1、2、3 表示随机组，“无”表示该波预计没有额度。死亡摇篮的偷车波与常规波共用英雄池，确认加时后会立即重算后续提示。无需导入新表。
 - “死亡摇篮”在中、英文游戏界面中均可追踪偷车。局内超过 1:00 后，程序读取右上角目标倒计时，确认 7～9 分钟加时后，在游戏时间右侧用黄色显示下一波偷车倒计时，并在剩余 30 个游戏秒时弹出提醒。提前进入下一阶段时切换波次，常规数据库时间线照常运行。
 - “往日神庙”结合左侧对话头像框和首波小地图红点的出现时间自动选择 A/B。两项强证据冲突时按头像选择并提示。头像不可用时沿用红点判断，遇到 3:19 分界再按敌方种族复核。“虚空撕裂”按指定区域的红点选择左/右。两图均可手动覆盖。
 - 提供设置窗口、全局快捷键、系统托盘和可锁定的置顶窗口。
@@ -118,6 +119,7 @@ python -m unittest discover -s tests -p "test_malwarfare_map_handler.py"
 python -m unittest discover -s tests -p "test_malwarfare_runtime_3840.py"
 python -m unittest discover -s tests -p "test_malwarfare_3840_integration.py"
 python -m unittest discover -s tests -p "test_cradle_of_death_*.py"
+python -m unittest discover -s tests -p "test_storm_heroes.py"
 python -m unittest discover -s tests -p "test_minimap_red_dot_pulse.py"
 python -m unittest discover -s tests -p "test_temple_variant.py"
 python -m unittest discover -s tests -p "test_dialogue_portrait_detector.py"

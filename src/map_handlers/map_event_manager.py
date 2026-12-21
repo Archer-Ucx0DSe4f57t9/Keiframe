@@ -8,6 +8,7 @@ import time  # 添加 time 模块用于调试
 from src.game_readers.enemy_composition_unit_advisor import (
     get_enemy_composition_unit_advisor,
 )
+from src.map_handlers.storm_heroes import StormTimeline, describe, storm_active
 
 
 class MapEventManager:
@@ -34,6 +35,57 @@ class MapEventManager:
             )
             self.enemy_composition_unit_advisor = None
         self._advisor_error_logged = False
+        self._timeline = None
+        self._storm_inputs = None
+        self._storm_rows = []
+        self._heroes = {}
+
+    def set_storm_timeline(self, name, rows):
+        self._timeline = StormTimeline(name, rows)
+        self._storm_rows = rows
+        self._storm_inputs = None
+
+    def reset_storm(self):
+        self.sync_storm(None)
+        self.last_seconds = -1
+
+    def sync_storm(self, mutators, cradle_waves=None):
+        """Refresh the preview before both toast paths, even on a paused game tick."""
+        if self._timeline is None:
+            return False
+        active = storm_active(mutators)
+        thefts = cradle_waves.storm_waves() if active and cradle_waves else ()
+        if self._storm_inputs == (active, thefts):
+            return False
+        self._storm_inputs = active, thefts
+        self._heroes = self._timeline.predictions(thefts) if active else {}
+        if cradle_waves is not None:
+            cradle_waves.set_hero_predictions(self._heroes)
+        self.last_seconds = -1
+        for row, data in enumerate(self._storm_rows):
+            event = self.table_area.item(row, 1)
+            hero = self.table_area.item(row, 4)
+            if event is None or hero is None:
+                continue
+            code = self._heroes.get(f"map_event_{row}")
+            hero.setText((code or "") if active else str(data.get("hero") or ""))
+            tooltip = describe(code) if code is not None else ""
+            if "/" in (code or ""):
+                tooltip += "\n" + {
+                    "往日神庙-B": "18 分钟分路 / 中路",
+                    "虚空降临": "奖励波均触发 / 均未触发",
+                    "熔火危机": "浮动波走地面 / 空投",
+                }[self._timeline.name]
+            for col in range(3):
+                item = self.table_area.item(row, col)
+                if item is not None:
+                    item.setToolTip(tooltip)
+            if self._timeline.name == "死亡摇篮":
+                label = data["event"]
+                if code is not None:
+                    label += f" [{code or '无'}]"
+                event.setText(label)
+        return True
 
     def _get_attention_units(self, army_text):
         """Return optional unit advice using only the army-column text."""
@@ -98,10 +150,6 @@ class MapEventManager:
                     except ValueError:
                         continue
             
-            is_heroes_from_the_storm_active = False
-            if game_state_service.state.active_mutators and 'HeroesFromtheStorm' in game_state_service.state.active_mutators:
-                is_heroes_from_the_storm_active = True
-            
             # 第二次遍历：设置颜色和触发提示
             for row in range(self.table_area.rowCount()):
                 time_item = self.table_area.item(row, 0)
@@ -145,7 +193,6 @@ class MapEventManager:
                 event_item = self.table_area.item(row, 1)
                 army_item = self.table_area.item(row, 2)
                 sound_item = self.table_area.item(row, 3)
-                hero_item = self.table_area.item(row, 4)
                 
                 if time_item and time_item.text():
                     try:
@@ -159,11 +206,14 @@ class MapEventManager:
                         event_id = f"map_event_{row}"  # 使用行号作为唯一ID
 
                         if time_diff > 0 and time_diff <= config.MAP_ALERT_SECONDS:
+                            event_name = (self._storm_rows[row]["event"] if self._storm_rows
+                                          else event_item.text())
+                            heroes = self._heroes.get(event_id)
                             toast_message = (
                                 f'{time_diff:0>2}秒后'
-                                + f"{time_item.text()}\t{event_item.text()}"
+                                + f"{time_item.text()}\t{event_name}"
                                 + (f"\t{army_item.text()}" if army_item else "")
-                                + (f"风暴: \t{hero_item.text()}" if is_heroes_from_the_storm_active and len(hero_item.text())>0 else "")
+                                + (f"  风暴预计: {heroes or '无'}" if heroes is not None else "")
                             )
                             if army_item:
                                 attention_units = self._get_attention_units(

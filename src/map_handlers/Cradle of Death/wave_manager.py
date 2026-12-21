@@ -1,5 +1,7 @@
 from dataclasses import asdict, dataclass
 
+from src.map_handlers.storm_heroes import Wave
+
 
 @dataclass
 class CradleOfDeathWaveState:
@@ -37,6 +39,7 @@ class CradleOfDeathWaveManager:
         self.toast_manager = toast_manager
         self.logger = logger
         self._wave_states = []
+        self._hero_predictions = {}
         self._current_phase = None
         self._last_processed_game_second = None
 
@@ -47,7 +50,7 @@ class CradleOfDeathWaveManager:
         if self._current_phase == phase:
             return
 
-        self._cancel_unfinished_previous_phase_waves(phase)
+        self._cancel_unfinished_previous_phase_waves(phase, phase_start_game_second)
         self._current_phase = phase
         self._last_processed_game_second = None
 
@@ -72,6 +75,18 @@ class CradleOfDeathWaveManager:
                     status=self.STATUS_PENDING,
                 )
             )
+
+    def storm_waves(self):
+        return tuple(
+            Wave(wave.target_game_second, wave.alert_id, 1)
+            for wave in self._wave_states
+            if wave.status != self.STATUS_CANCELLED_BY_NEXT_PHASE
+        )
+
+    def set_hero_predictions(self, predictions):
+        if predictions != self._hero_predictions:
+            self._hero_predictions = predictions
+            self._last_processed_game_second = None
 
     def update(self, current_game_seconds, is_in_game, enemy_race=None):
         current_game_second = int(current_game_seconds)
@@ -114,6 +129,7 @@ class CradleOfDeathWaveManager:
     def reset(self):
         self.clear_all_alerts()
         self._wave_states.clear()
+        self._hero_predictions = {}
         self._current_phase = None
         self._last_processed_game_second = None
 
@@ -124,16 +140,16 @@ class CradleOfDeathWaveManager:
     def get_wave_states(self):
         return [asdict(wave) for wave in self._wave_states]
 
-    def _cancel_unfinished_previous_phase_waves(self, new_phase):
+    def _cancel_unfinished_previous_phase_waves(self, new_phase, start):
         for wave in self._wave_states:
-            if wave.phase == new_phase:
+            if wave.phase == new_phase or wave.status == self.STATUS_CANCELLED_BY_NEXT_PHASE:
                 continue
-
-            if wave.status == self.STATUS_PENDING:
-                wave.status = self.STATUS_CANCELLED_BY_NEXT_PHASE
-            elif wave.status == self.STATUS_ALERTING:
+            # OCR confirmation arrives after the actual jump. A completed toast can
+            # have crossed the boundary, or a pending wave may already have fired.
+            if wave.status == self.STATUS_ALERTING:
                 self._remove_alert(wave.alert_id)
-                wave.status = self.STATUS_CANCELLED_BY_NEXT_PHASE
+            wave.status = (self.STATUS_COMPLETED if wave.target_game_second < start
+                           else self.STATUS_CANCELLED_BY_NEXT_PHASE)
 
     def _remove_alert(self, alert_id):
         if hasattr(self.toast_manager, "has_alert") and not self.toast_manager.has_alert(alert_id):
@@ -147,6 +163,8 @@ class CradleOfDeathWaveManager:
     def _build_message(self, time_diff, wave, enemy_race):
         minutes, seconds = divmod(wave.target_game_second, 60)
         message = f"{time_diff:02d}秒后  {minutes:02d}:{seconds:02d}\t{self.EVENT_NAME}\t{wave.army_strength}"
+        if wave.alert_id in self._hero_predictions:
+            message += f"  风暴预计: {self._hero_predictions[wave.alert_id] or '无'}"
         unit = self.ATTENTION_UNITS.get(enemy_race, {}).get(wave.army_strength)
         return f"{message} 注意单位: {unit}" if unit else message
 

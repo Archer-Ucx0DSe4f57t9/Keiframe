@@ -2,7 +2,7 @@
 import time
 import traceback
 
-from src.map_handlers.map_loader import update_cradle_of_death
+from src.map_handlers.map_loader import prepare_cradle_of_death
 
 
 MALWARFARE_EVENT_DIAGNOSTIC_INTERVAL_SECONDS = 10.0
@@ -26,6 +26,8 @@ def _log_malwarfare_event_diagnostic(window, key, message, *args):
 
 def update_game_time(window):
     """更新游戏时间显示和处理地图/突变事件 (原 TimerWindow.update_game_time)"""
+    if getattr(window, "_cradle_tracking_closed", False) or getattr(window.game_state, "app_closing", False):
+        return
     window.logger.debug('开始更新游戏时间')
     start_time = time.time()
 
@@ -34,6 +36,9 @@ def update_game_time(window):
         if hasattr(window, "commander_picker"):
             window.commander_picker.sync_from_state()
 
+        cradle = prepare_cradle_of_death(window)
+        if cradle is not None:
+            cradle.consume_phases()
         # 从全局变量获取游戏时间
         if window.game_state.game_time:
             game_time = window.game_state.game_time
@@ -137,17 +142,21 @@ def update_game_time(window):
                                 )
                                 window.logger.debug("游戏暂停或无有效OCR数据，跳过地图事件更新。")
                     else:
-                        # 标准地图逻辑按秒处理即可
-                        if is_new_game_second:
+                        # Phase confirmation or mutator recognition can arrive mid-second.
+                        manager = window.map_event_manager
+                        storm_changed = manager is not None and manager.sync_storm(
+                            window.game_state.active_mutators, cradle.waves if cradle else None
+                        )
+                        if is_new_game_second or storm_changed:
                             map_variant_switched = False
 
-                            if hasattr(window, "map_variant_auto_resolver"):
+                            if is_new_game_second and hasattr(window, "map_variant_auto_resolver"):
                                 map_variant_switched = window.map_variant_auto_resolver.update(
                                     current_seconds=current_seconds,
                                     is_in_game=window.game_state.is_in_game,
                                 )
 
-                            if not map_variant_switched:
+                            if manager is not None and not map_variant_switched:
                                 window.map_event_manager.update_events(
                                     current_seconds,
                                     window.game_state.is_in_game,
@@ -187,8 +196,9 @@ def update_game_time(window):
             window.time_label.setText("00:00")
 
         # DB alerts occupy the top rows. Refresh the wave after their IDs are known.
-        remaining = update_cradle_of_death(window)
-        if not window.is_map_Malwarfare and getattr(window, "cradle_handler", None) is not None:
+        if (cradle is not None and cradle is window.cradle_handler
+                and window.game_state.game_time is not None):
+            remaining = cradle.refresh_alerts(int(window.game_state.game_time), window.game_state.enemy_race)
             label = window.countdown_label
             if remaining is None:
                 label.hide()
