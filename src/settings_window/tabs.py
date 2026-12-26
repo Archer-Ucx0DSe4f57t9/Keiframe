@@ -138,6 +138,7 @@ class SettingsTabsBuilder:
         gl_artifact = QFormLayout(gb_artifact)
         gl_artifact.setVerticalSpacing(10)
         gl_artifact.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        parent.add_row(gl_artifact, "启用神器提醒:", 'ARTIFACT_ALERT_ENABLED', 'switch')
 
         hint_mode = SettingsTabsBuilder._create_hint_label(
             "指示器变得不是严格灰色时：时间上更灵敏，但可能误判。\n"

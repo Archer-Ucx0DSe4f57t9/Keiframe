@@ -68,6 +68,11 @@ class SettingsController:
         for key, value in new_settings.items():
             setattr(self.config, key, value)
 
+        artifact = getattr(window, "artifact_notifier", None)
+        if artifact is not None and "ARTIFACT_ALERT_ENABLED" in new_settings:
+            if artifact.alert_enabled != self.config.ARTIFACT_ALERT_ENABLED:
+                artifact.reset()
+
         if "ENEMY_COMPOSITION_ENABLED" in new_settings:
             recognition_controller = getattr(
                 window,

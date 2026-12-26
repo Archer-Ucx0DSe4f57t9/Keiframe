@@ -121,7 +121,7 @@ COUNTDOWN_DISPLAY_Y_PERCENT = 0.15
 COUNTDOWN_DISPLAY_FONT_SIZE = 24
 
 # === 神器提醒配置 ===
-# 神器提醒配置
+ARTIFACT_ALERT_ENABLED = True
 ARTIFACT_TIMED_TRIGGER_SECONDS = 100
 
 # 定时模式下，提示触发后如果在该秒数内仍未出现 not idle，

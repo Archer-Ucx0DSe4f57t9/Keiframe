@@ -223,7 +223,8 @@ class ArtifactNotifier:
         self._refresh_runtime_config()
         self.logger.debug("ArtifactNotifier 状态已重置。")
 
-        self._state = self.STATE_VALIDATING
+        self.alert_enabled = config.ARTIFACT_ALERT_ENABLED
+        self._state = self.STATE_VALIDATING if self.alert_enabled else self.STATE_DISABLED
         self._last_checked_second = -1
         self._cooldown_start_time = None
         self._idle_seen_count = 0
@@ -328,6 +329,8 @@ class ArtifactNotifier:
         - 菜单补回勾选；
         - 请求进入 force recovery，重新开始神器检测。
         """
+        if not self.alert_enabled:
+            return
         enabled = bool(enabled)
 
         # ===== 手动关闭 =====
@@ -409,6 +412,8 @@ class ArtifactNotifier:
         - 为避免和当前 update_game_time 正在执行的状态切换冲突，
           这里只记录请求，真正切换到 force recovery 放到下一次 update_game_time 中执行
         """
+        if not self.alert_enabled:
+            return
         self._force_recovery_requested = True
         self.logger.info("ArtifactNotifier 已收到保底重置请求。")
     
@@ -547,7 +552,7 @@ class ArtifactNotifier:
 
 
     def update_game_time(self, game_time_seconds):
-        if game_time_seconds is None:
+        if not self.alert_enabled or game_time_seconds is None:
             return
 
         try:

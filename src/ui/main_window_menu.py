@@ -190,6 +190,10 @@ class MainWindowMenuController(QObject):
         self.artifact_menu_row.setFixedWidth(menu_width)
 
     def sync_artifact_menu_state(self):
+        self.artifact_menu_row.setEnabled(config.ARTIFACT_ALERT_ENABLED)
+        self.artifact_menu_row.setToolTip(
+            "" if config.ARTIFACT_ALERT_ENABLED else "请先在“自动提示”设置中启用神器提醒"
+        )
         notifier = self._get_artifact_notifier()
         confirmed = False
         if notifier is not None:
