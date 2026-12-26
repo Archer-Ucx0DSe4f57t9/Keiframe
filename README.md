@@ -47,6 +47,17 @@ python -m src.main
 
 将地图笔记放在 `resources/memo/` 下。点击 📝 或使用笔记快捷键时，程序优先读取 `{地图名}_{指挥官中文名}.png`。未确定指挥官或缺少专属图片时，读取 `{地图名}.png`。例如在“机会渺茫-人虫”选择阿巴瑟时，先查找 `机会渺茫_阿巴瑟.png`，再查找 `机会渺茫.png`。
 
+### 调整游戏内提醒位置
+
+打开「设置 → 提醒布局」，拖动示例文字或旁边的名称。方向键每次移动 1 个游戏画面像素，Shift 加方向键移动 10 个像素。也可以在下方输入 X、Y。点击「自动提示」「地图提醒」「因子提醒」里的位置按钮可跳到对应组。
+
+- 地图事件默认带着自定义倒计时移动。突变、补给各自独立。神器、敌方组成和地图分支共用公共消息栏，同时出现时最多三行，同类内容原位更新。选中具体成员，取消「跟随」即可单独摆放，再勾选可重新归组。
+- 自动锚点以离提醒中心最近的九宫格位置为参照。拖到右上角的提醒会保持右边距和上边距。点击九宫格按钮可指定参照点，选择时保留当前落点。靠下放置的消息栏向上展开。
+- 未运行游戏也能用 1080p、1440p 或 4K 模拟画面预览。有本局有效截图时可选最近的静态画面。预览不播放声音，截图不会保存到磁盘。
+- 有可见的 SC2 窗口时可点「实景调整」。在游戏画面上拖动示例，按 Enter 确认或 Esc 放弃本次实景调整。回到设置页后点「保存」才写入配置。若独占全屏看不到编辑层，可用设置页预览或切换至无边框窗口。
+
+旧设置中的位置继续按游戏画面左上角的像素坐标读取。地图分支提示改为跟随公共消息栏，默认沿用神器坐标。调整某组并保存后，程序在 `ALERT_LAYOUT` 中记录该组的锚点和偏移。字号及行高仍在各自的提醒页设置。
+
 ## 项目结构
 
 ```text
@@ -114,6 +125,7 @@ python -m unittest discover -s "$portrait" -p "test_portrait.py"
 
 ```powershell
 python -m compileall -q src
+python -m unittest discover -s tests -p "test_alert_layout_*.py"
 python -m unittest discover -s tests -p "test_malwarfare_map_handler.py"
 python -m unittest discover -s tests -p "test_malwarfare_runtime_3840.py"
 python -m unittest discover -s tests -p "test_malwarfare_3840_integration.py"

@@ -25,6 +25,7 @@ from PyQt5.QtCore import Qt
 from src import config
 from src.game_state_service import state
 from src.presentation_modules.message_presenter import MessagePresenter
+from src.presentation_modules.alert_layout_controller import bind_alert
 from src.game_readers.white_supply_recognizer import WhiteSupplyRecognizer
 from src.game_readers.supply_centroid import NATIVE_SIZES
 from src.utils.logging_util import get_logger
@@ -400,11 +401,11 @@ class SupplyNotifier:
             if sound_filename and self.message_presenter.isVisible():
                 self.message_presenter.hide()
 
-            if self.message_presenter.x() != msg_x or self.message_presenter.y() != msg_y:
+            managed = bind_alert(self.parent, self.message_presenter, "supply")
+            if not managed:
                 self.message_presenter.move(msg_x, msg_y)
-
-            self.message_presenter.resize(msg_w, msg_h)
-            self.message_presenter.setFixedHeight(msg_h)
+                self.message_presenter.resize(msg_w, msg_h)
+                self.message_presenter.setFixedHeight(msg_h)
 
 
             self.message_presenter.update_message(
@@ -418,7 +419,8 @@ class SupplyNotifier:
                 sound_filename=sound_filename or "",
                 vertical_offset=vertical_offset,
             )
-            self.message_presenter.show()
+            if not managed:
+                self.message_presenter.show()
             self.message_presenter.raise_()
             self._current_overlay_visible = True
 

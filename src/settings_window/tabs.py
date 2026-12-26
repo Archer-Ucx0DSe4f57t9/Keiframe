@@ -12,6 +12,13 @@ from src.settings_window.widgets import ColorInput, ThemedSpinBox, ThemedDoubleS
     # --- TABS ---
 class SettingsTabsBuilder:
     @staticmethod
+    def _layout_link(parent, layout, source):
+        button = QPushButton("在「提醒布局」中调整位置")
+        button.setAutoDefault(False)
+        button.clicked.connect(lambda: parent.layout_editor.open_group(source))
+        layout.addRow("显示位置:", button)
+
+    @staticmethod
     def _create_hint_label(text, style_sheet=None):
         label = QLabel(text)
         label.setProperty("uiRole", "hint")
@@ -172,13 +179,7 @@ class SettingsTabsBuilder:
             ("提前倒计时（秒）:", 'ARTIFACT_TIMED_COUNTDOWN_ADVANCE_SECONDS', 'spin', {'max': 120}),
         ])
 
-        hint2 = SettingsTabsBuilder._create_hint_label("游戏画面左上角为基准点(0,0)，数字越大越靠近右/下", "color: #a8a8a8; font-style: italic;")
-        gl_artifact.addRow(hint2)
-
-        SettingsTabsBuilder._add_compact_row(parent, gl_artifact, "坐标偏移:", [
-            ("左侧 (X):", 'ARTIFACT_ALERT_OFFSET_X', 'spin', {'max': 3000}),
-            ("顶部 (Y):", 'ARTIFACT_ALERT_OFFSET_Y', 'spin', {'max': 2000}),
-        ])
+        SettingsTabsBuilder._layout_link(parent, gl_artifact, "artifact")
 
         SettingsTabsBuilder._add_compact_row(parent, gl_artifact, "字体布局:", [
             ("高度:", 'ARTIFACT_ALERT_HEIGHT', 'spin', {'max': 300}),
@@ -256,13 +257,7 @@ class SettingsTabsBuilder:
             ("最短间隔(秒):", 'SUPPLY_SOUND_MIN_INTERVAL_SECONDS', 'spin', {'max': 300}),
         ])
 
-        hint_supply_pos = SettingsTabsBuilder._create_hint_label("游戏画面左上角为基准点(0,0)，数字越大越靠近右/下。", "color: #a8a8a8; font-style: italic;")
-        gl_supply.addRow(hint_supply_pos)
-
-        SettingsTabsBuilder._add_compact_row(parent, gl_supply, "坐标偏移:", [
-            ("左侧 (X):", 'SUPPLY_ALERT_OFFSET_X', 'spin', {'max': 3000}),
-            ("顶部 (Y):", 'SUPPLY_ALERT_OFFSET_Y', 'spin', {'max': 2000}),
-        ])
+        SettingsTabsBuilder._layout_link(parent, gl_supply, "supply")
 
         SettingsTabsBuilder._add_compact_row(parent, gl_supply, "字体布局:", [
             ("宽度:", 'SUPPLY_ALERT_WIDTH', 'spin', {'max': 1000}),
@@ -445,12 +440,7 @@ class SettingsTabsBuilder:
         # 2. 提示框通用布局 (Toast Layout)
         gb_layout = QGroupBox("地图事件提示位置设置 (Map Event Toast Layout)")
         gl_layout = QFormLayout(gb_layout)
-        hint = SettingsTabsBuilder._create_hint_label("游戏画面左上角为基准点(0,0),数字越大越靠近右/下", "color: gray; font-style: italic;")
-        gl_layout.addRow(hint)
-        SettingsTabsBuilder._add_compact_row(parent, gl_layout, "坐标偏移:", [
-            ("左侧 (X):", 'TOAST_OFFSET_X', 'spin', {'max': 3000}),
-            ("顶部 (Y):", 'TOAST_OFFSET_Y', 'spin', {'max': 2000})
-        ])
+        SettingsTabsBuilder._layout_link(parent, gl_layout, "map")
         SettingsTabsBuilder._add_compact_row(parent, gl_layout, "字体布局:", [
             ("行高:", 'TOAST_LINE_HEIGHT', 'spin', {'max': 200}),
             ("字号:", 'TOAST_FONT_SIZE', 'spin', {'max': 100}),
@@ -496,12 +486,7 @@ class SettingsTabsBuilder:
         # 3. 提示布局
         gb_layout = QGroupBox("因子图标消息设置 (Icon & Text Layout)")
         gl_layout = QFormLayout(gb_layout)
-        label_hint = SettingsTabsBuilder._create_hint_label("游戏画面左上角为基准点(0,0),数字越大越靠近右/下", "color: gray; font-style: italic;")
-        gl_layout.addRow(label_hint)
-        SettingsTabsBuilder._add_compact_row(parent, gl_layout, "坐标偏移:", [
-            ("左侧 (X):", 'MUTATOR_ALERT_OFFSET_X', 'spin', {'max': 3000}),
-            ("顶部 (Y):", 'MUTATOR_ALERT_OFFSET_Y', 'spin', {'max': 2000})
-        ])
+        SettingsTabsBuilder._layout_link(parent, gl_layout, "mutator")
         SettingsTabsBuilder._add_compact_row(parent, gl_layout, "字体布局:", [
             ("行高:", 'MUTATOR_ALERT_LINE_HEIGHT', 'spin', {'max': 200}),
             ("字号:", 'MUTATOR_ALERT_FONT_SIZE', 'spin', {'max': 100}),

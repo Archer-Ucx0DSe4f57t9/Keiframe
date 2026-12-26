@@ -55,6 +55,8 @@ settings.json
 !/tests/test_temple_variant.py
 !/tests/test_commander_picker.py
 !/tests/test_artifact_alert_settings.py
+!/tests/test_alert_layout_*.py
+!/tests/test_enemy_composition_notifier.py
 
 #project embeddable required
 !/python/*.pyd

@@ -66,6 +66,7 @@ class GlobalState:
         # 净网 Runtime 诊断所需的原生 3840x2160 帧。
         self.latest_malwarfare_native_screenshot = None
         self.latest_screenshot_native_shape = None
+        self.screenshot_game_id = None
         self.screenshot_timestamp = 0
         self.screenshot_game_second = None
         self.screenshot_captured_at = 0.0
@@ -423,6 +424,7 @@ def _capture_game_screen(sct):
         # 7. 更新全局状态 (加锁)
         with state.screenshot_lock:
             state.latest_screenshot = game_screen_bgr
+            state.screenshot_game_id = state.current_game_id
             state.screenshot_captured_at = captured_at
             # An integer displayTime can stay put for a game second. A longer
             # stall cannot reliably date a new image near the Temple boundary.

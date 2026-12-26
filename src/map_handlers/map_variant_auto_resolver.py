@@ -11,6 +11,7 @@ from src.game_readers.minimap_red_dot_detector import (
 )
 from PyQt5.QtCore import Qt,QTimer
 from src.presentation_modules.message_presenter import MessagePresenter
+from src.presentation_modules.alert_layout_controller import bind_alert
 from src.utils.logging_util import get_logger
 from src.utils.window_utils import get_sc2_window_geometry
 Region = Tuple[int, int, int, int]
@@ -728,11 +729,11 @@ class MapVariantAutoResolver:
             if refresh_show and presenter.isVisible():
                 presenter.hide()
 
-            if presenter.x() != msg_x or presenter.y() != msg_y:
+            managed = bind_alert(self.window, presenter, "map_variant")
+            if not managed:
                 presenter.move(msg_x, msg_y)
-
-            presenter.resize(msg_w, msg_h)
-            presenter.setFixedHeight(msg_h)
+                presenter.resize(msg_w, msg_h)
+                presenter.setFixedHeight(msg_h)
 
             presenter.update_message(
                 text,
@@ -746,7 +747,8 @@ class MapVariantAutoResolver:
                 vertical_offset=int(self.VARIANT_ALERT_VERTICAL_OFFSET),
             )
 
-            presenter.show()
+            if not managed:
+                presenter.show()
             presenter.raise_()
             self._current_overlay_kind = kind
 

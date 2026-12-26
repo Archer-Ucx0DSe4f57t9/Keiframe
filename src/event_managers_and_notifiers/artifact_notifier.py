@@ -8,6 +8,7 @@ from PyQt5.QtCore import Qt
 from src import config
 from src.game_state_service import state
 from src.presentation_modules.message_presenter import MessagePresenter
+from src.presentation_modules.alert_layout_controller import bind_alert
 from src.utils.fileutil import get_resources_dir
 from src.utils.logging_util import get_logger
 from src.utils.window_utils import is_game_active, get_sc2_window_geometry
@@ -1007,11 +1008,10 @@ class ArtifactNotifier:
         统一触发神器就绪提示。
 
         重点：
-        - 定时模式从倒计时切到正式就绪时，先隐藏当前 presenter，
-          强制重新走一次 ready 的完整显示/播音路径
+        - 共用布局时原位切换内容，保留堆叠顺序。独立旧入口保留隐藏再显示的行为。
         - 这样语音会在“到时”这一刻就播放，而不是拖到后续 idle/not_idle 变化
         """
-        if trigger_source == "timed":
+        if trigger_source == "timed" and not getattr(self.parent, "alert_layout", None):
             self._hide_message()
 
         self._show_ready_message()
@@ -1426,14 +1426,14 @@ class ArtifactNotifier:
 
             # 消息类型切换，或本次需要播音时，强制重新走一次 show 路径
             refresh_show = (self._current_overlay_kind != kind) or bool(sound_filename)
-            if refresh_show and self.message_presenter.isVisible():
+            managed = bind_alert(self.parent, self.message_presenter, "artifact")
+            if not managed and refresh_show and self.message_presenter.isVisible():
                 self.message_presenter.hide()
 
-            if self.message_presenter.x() != msg_x or self.message_presenter.y() != msg_y:
+            if not managed:
                 self.message_presenter.move(msg_x, msg_y)
-
-            self.message_presenter.resize(msg_w, msg_h)
-            self.message_presenter.setFixedHeight(msg_h)
+                self.message_presenter.resize(msg_w, msg_h)
+                self.message_presenter.setFixedHeight(msg_h)
 
             # 尽量保持和其他 message_presenter 一致的图标/背景资源路径
             if hasattr(self.message_presenter, "icon_path"):
@@ -1453,7 +1453,8 @@ class ArtifactNotifier:
                 sound_filename=sound_filename or "",
                 vertical_offset=int(self.ARTIFACT_ALERT_VERTICAL_OFFSET),
             )
-            self.message_presenter.show()
+            if not managed:
+                self.message_presenter.show()
             self.message_presenter.raise_()
             self._current_overlay_kind = kind
 

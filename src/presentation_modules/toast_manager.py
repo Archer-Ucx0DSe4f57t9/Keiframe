@@ -8,6 +8,7 @@ import time
 from src import config
 from src.troop_util import TroopLoader
 from src.presentation_modules.message_presenter import MessagePresenter
+from src.presentation_modules.alert_layout_controller import bind_alert
 from src.utils.window_utils import get_sc2_window_geometry
 
 class ToastManager:
@@ -143,6 +144,8 @@ class ToastManager:
 
         alert_label = self.map_alerts[event_id]
         if new_event:
+            source = "countdown" if event_id.startswith("custom_cd_") else "map"
+            bind_alert(self.parent, alert_label, source, event_id)
             #alert_label.setWindowFlags(
             #    Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WA_TranslucentBackground
             #)

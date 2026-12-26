@@ -29,6 +29,7 @@ from src.map_handlers.map_variant_auto_resolver import MapVariantAutoResolver
 from src.memo_overlay import MemoOverlay
 from src.presentation_modules.sound_player import shared_sound_manager
 from src.presentation_modules.toast_manager import ToastManager
+from src.presentation_modules.alert_layout_controller import AlertLayoutController
 from src.recognition_controller import RecognitionController
 from src.settings_window.settings_controller import SettingsController
 from src.ui.map_selection_controller import MapSelectionController
@@ -46,6 +47,7 @@ class AppRuntime:
         window = self.window
 
         self._initialize_storage_and_settings()
+        window.alert_layout = AlertLayoutController()
         self._initialize_recognition()
 
         window.manual_map_selection = False
@@ -292,6 +294,20 @@ class AppRuntime:
         if hasattr(window, "toast_manager") and window.toast_manager:
             window.toast_manager.clear_all_alerts()
 
+        self._clear_alert_layout()
+
+    def _clear_alert_layout(self, closing=False):
+        window = self.window
+        editor = getattr(getattr(window, "settings_window", None), "layout_editor", None)
+        if editor is not None:
+            editor.stop_overlay(closing)
+        controller = getattr(window, "alert_layout", None)
+        if controller is not None:
+            if closing:
+                controller.shutdown()
+            else:
+                controller.reset()
+
     def safe_exit(self):
         window = self.window
 
@@ -301,6 +317,7 @@ class AppRuntime:
 
         try:
             game_state_service.state.app_closing = True
+            self._clear_alert_layout(closing=True)
             shared_sound_manager.shutdown()
             if hasattr(window, "map_variant_auto_resolver"):
                 window.map_variant_auto_resolver.shutdown()
@@ -381,6 +398,7 @@ class AppRuntime:
 
         try:
             # This exit path may still receive a queued game timer tick.
+            self._clear_alert_layout(closing=True)
             shared_sound_manager.shutdown()
             window._cradle_tracking_closed = True
             if hasattr(window, "map_variant_auto_resolver"):

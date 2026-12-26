@@ -203,6 +203,39 @@ class OutlinedLabel(QLabel):
             painter.drawPixmap(0, 0, self._cached_pixmap)
         painter.end()
 
+def render_alert(label, message, color, font_size, height, vertical_offset, icon_path=None):
+    """Build the actual row before showing it. Also used for silent editor samples."""
+    font_size, height = max(1, font_size), max(1, height)
+    label.set_line_height(height)
+    label.set_vertical_offset(vertical_offset)
+    label.set_font_pixel_size(font_size)
+    label.setText(message)
+    # Explicit size keeps the settings dialog's DPI-scaled stylesheet out of the sample.
+    label.setStyleSheet(f"color: {color}; background-color: transparent; font-size: {font_size}px;")
+    label.ensurePolished()
+    label._render_to_pixmap()
+    text = label._cached_pixmap
+    icon = QPixmap()
+    if icon_path:
+        path = os.path.join(get_resources_dir(), "icons", "mutators", icon_path)
+        icon = QPixmap(path)
+        if not icon.isNull():
+            icon = icon.scaled(font_size, font_size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    indent = icon.width() + 6 if not icon.isNull() else 0
+    image = QPixmap(max(1, indent + text.width()), height)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setBrush(QColor(0, 0, 0, 150))
+    painter.setPen(Qt.NoPen)
+    painter.drawRoundedRect(image.rect(), 8, 8)
+    if indent:
+        painter.drawPixmap(0, (height - icon.height()) // 2, icon)
+    painter.drawPixmap(indent, (height - text.height()) // 2, text)
+    painter.end()
+    return image
+
+
 # 负责将输入的文本消息转换成屏幕消息，如果有提示语音也播放。
 class MessagePresenter(QLabel):
     def __init__(self, parent=None, icon_path=None):
@@ -211,6 +244,9 @@ class MessagePresenter(QLabel):
 
         self._last_message = None
         self._last_color = None
+        self.alert_placement = None
+        self._row_style = None
+        self._row_image = None
         self.icon_path = icon_path
         self._last_render_time = 0.0
         self._throttle_seconds = 0.08  # 节流（可调整到 0.08~0.2s）
@@ -255,6 +291,8 @@ class MessagePresenter(QLabel):
     def update_message(self, message, color, x=None, y=None, width=None, height=None, 
                        font_size=16, sound_filename:str = None, vertical_offset=0):
 
+        if self.alert_placement is not None and self.alert_placement[0].closed:
+            return
         #更新状态为已触发过消息播报，用于在结束游戏时可以重置状态
         try:
             from src import game_state_service
@@ -262,6 +300,25 @@ class MessagePresenter(QLabel):
         except Exception:
             pass
         
+        if self.alert_placement is not None:
+            controller, source, identity, slot = self.alert_placement
+            style = (message, color, font_size, height, vertical_offset, self.icon_path)
+            if style != self._row_style:
+                self._last_message, self._last_color = message, color
+                self.text_label.hide()
+                if self.icon_label:
+                    self.icon_label.hide()
+                self._row_image = render_alert(self.text_label, *style)
+                self._row_style = style
+                self.setFixedSize(self._row_image.size())
+                self.update()
+            if controller.upsert(self, source, identity, slot, (self.width(), self.height())):
+                if sound_filename:
+                    shared_sound_manager.play(sound_filename)
+                if not self.isVisible():
+                    self.show()
+            return
+
         # 仅在发生变化时设置 text / style（OutlinedLabel 会缓存渲染）
         if message != self._last_message or color != self._last_color:
             # 如果外部指定了 height，告诉 text_label 期望的行高（像素）
@@ -307,8 +364,18 @@ class MessagePresenter(QLabel):
             except Exception:
                 pass
 
+    def hideEvent(self, event):
+        if self.alert_placement is not None:
+            controller, source, identity, _ = self.alert_placement
+            controller.remove(self, source, identity)
+        super().hideEvent(event)
+
     def paintEvent(self, event):
         painter = QPainter(self)
+        if self._row_image is not None:
+            painter.drawPixmap(0, 0, self._row_image)
+            painter.end()
+            return
         painter.setRenderHint(QPainter.Antialiasing, True)
 
         bg_color = QColor(0, 0, 0, 150)

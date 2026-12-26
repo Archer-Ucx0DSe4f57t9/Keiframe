@@ -14,6 +14,7 @@ from src.utils.fileutil import get_resources_dir
 from src.utils.logging_util import get_logger
 from src.utils.temp_translate_utils import mutator_names_to_CHS
 from src.presentation_modules.message_presenter import MessagePresenter
+from src.presentation_modules.alert_layout_controller import bind_alert
 from src.utils.window_utils import get_sc2_window_geometry
 from src.game_state_service import state as game_state
 from src.db.mutator_daos import load_mutator_by_name,get_all_mutator_names,get_all_notify_mutator_names
@@ -582,7 +583,9 @@ class MutatorManager(QWidget):
 
         # 设置窗口属性和大小
         alert_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        if (alert_label.x() != alert_label_x or alert_label.y() != alert_label_y
+        managed = bind_alert(self.window(), alert_label, "mutator", mutator_name, mutator_index)
+        if not managed and (
+                alert_label.x() != alert_label_x or alert_label.y() != alert_label_y
                 or alert_label.width() != sc2_width or alert_label.height() != line_height):
             alert_label.move(alert_label_x, alert_label_y)
 
@@ -649,8 +652,9 @@ class MutatorManager(QWidget):
             sound_filename=sound_filename,
             vertical_offset=getattr(config, 'MUTATOR_VERTICAL_OFFSET', 0) # 从config读取垂直偏移，默认为0
         )
-        alert_label.setFixedHeight(line_height)
-        alert_label.adjustSize()
+        if not managed:
+            alert_label.setFixedHeight(line_height)
+            alert_label.adjustSize()
 
     def hide_mutator_alert(self, mutator_name):
         """隐藏突变因子提醒"""

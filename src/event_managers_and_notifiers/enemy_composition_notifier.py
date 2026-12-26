@@ -12,6 +12,7 @@ from src.game_readers.enemy_composition_catalog import (
     get_enemy_composition_display_name,
 )
 from src.presentation_modules.message_presenter import MessagePresenter
+from src.presentation_modules.alert_layout_controller import bind_alert
 from src.utils.logging_util import get_logger
 from src.utils.window_utils import get_sc2_window_geometry
 
@@ -243,9 +244,11 @@ class EnemyCompositionNotifier:
         message_height = self.alert_height
 
         try:
-            self.message_presenter.move(message_x, message_y)
-            self.message_presenter.resize(message_width, message_height)
-            self.message_presenter.setFixedHeight(message_height)
+            managed = bind_alert(self.parent, self.message_presenter, "enemy_composition")
+            if not managed:
+                self.message_presenter.move(message_x, message_y)
+                self.message_presenter.resize(message_width, message_height)
+                self.message_presenter.setFixedHeight(message_height)
             self.message_presenter.update_message(
                 message,
                 self.ALERT_COLOR,
@@ -257,7 +260,8 @@ class EnemyCompositionNotifier:
                 sound_filename=None,
                 vertical_offset=self.alert_vertical_offset,
             )
-            self.message_presenter.show()
+            if not managed:
+                self.message_presenter.show()
             self.message_presenter.raise_()
         except Exception:
             self.logger.exception("Enemy Composition notifier display failed")

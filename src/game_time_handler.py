@@ -188,6 +188,8 @@ def update_game_time(window):
 
         # DB alerts occupy the top rows. Refresh the wave after their IDs are known.
         remaining = update_cradle_of_death(window)
+        if getattr(window, "alert_layout", None) is not None:
+            window.alert_layout.refresh()
         if not window.is_map_Malwarfare and getattr(window, "cradle_handler", None) is not None:
             label = window.countdown_label
             if remaining is None:

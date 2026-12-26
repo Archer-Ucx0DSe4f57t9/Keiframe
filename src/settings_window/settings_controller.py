@@ -2,6 +2,7 @@ import json
 import os
 
 from src import config, config_hotkeys
+from src.presentation_modules.alert_layout import defaults
 from src.settings_window.settings_window import SettingsWindow
 from src.ui.main_window_layout import apply_table_row_height, get_control_font_size
 from src.utils.fileutil import get_project_root
@@ -28,6 +29,8 @@ class SettingsController:
         """Read settings.json and overlay matching config module attributes."""
 
         json_path = os.path.join(self.project_root_getter(), "settings.json")
+        if hasattr(self.config, "ALERT_LAYOUT"):
+            self.config.ALERT_LAYOUT = {} if os.path.exists(json_path) else defaults()
         if os.path.exists(json_path):
             try:
                 with open(json_path, "r", encoding="utf-8") as settings_file:
@@ -46,6 +49,11 @@ class SettingsController:
 
         window = self.window
         if window.settings_window is not None and window.settings_window.isVisible():
+            editor = getattr(window.settings_window, "layout_editor", None)
+            if editor is not None and editor.overlay is not None:
+                editor.overlay.raise_()
+                editor.overlay.activateWindow()
+                return
             window.settings_window.raise_()
             window.settings_window.activateWindow()
             return
@@ -57,8 +65,12 @@ class SettingsController:
         try:
             window.settings_window.exec_()
         finally:
-            self.hotkeys.init_global_hotkeys(window)
-            self.apply_user_settings()
+            controller = getattr(window, "alert_layout", None)
+            if controller is None or not controller.closed:
+                self.hotkeys.init_global_hotkeys(window)
+                self.apply_user_settings()
+                if controller is not None:
+                    controller.reload()
             window.settings_window = None
 
     def handle_settings_update(self, new_settings):
@@ -67,6 +79,8 @@ class SettingsController:
         window = self.window
         for key, value in new_settings.items():
             setattr(self.config, key, value)
+        if getattr(window, "alert_layout", None) is not None:
+            window.alert_layout.reload()
 
         artifact = getattr(window, "artifact_notifier", None)
         if artifact is not None and "ARTIFACT_ALERT_ENABLED" in new_settings:

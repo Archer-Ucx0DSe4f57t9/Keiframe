@@ -1,6 +1,7 @@
 # src/settings_window/setting_data_handler.py
 # 这个文件定义了 SettingsHandler 类，负责处理设置界面中的数据加载、保存和 Excel 导入逻辑
 import json, os, copy
+import tempfile
 from src import config
 from src.db import map_daos, mutator_daos
 from src.utils.excel_utils import ExcelUtil
@@ -76,6 +77,11 @@ class SettingsHandler:
             try:
                 with open(self.settings_file, 'r', encoding='utf-8') as f:
                     user_config = json.load(f)
+                    if 'ALERT_LAYOUT' in user_config:
+                        # Layout versions are complete snapshots, just like startup overrides.
+                        base_config['ALERT_LAYOUT'] = user_config.pop('ALERT_LAYOUT')
+                    else:
+                        base_config['ALERT_LAYOUT'] = {}
                     self._deep_update(base_config, user_config)
             except: pass
                 
@@ -155,13 +161,15 @@ class SettingsHandler:
             return False, f"同步失败: {str(e)}"
     def save_all(self, config_data, keyword_dict=None):
         """保存配置并同步数据库关键词"""
+        staged = None
+        keywords_saved = False
         try:
-            # 1. 保存到 JSON
-            # 存入前可以清理掉 UI 专用的合成项，保持 JSON 简洁
-            final_save_data = copy.deepcopy(config_data)
-            
-            with open(self.settings_file, 'w', encoding='utf-8') as f:
-                json.dump(final_save_data, f, indent=4, ensure_ascii=False)
+            # 关闭设置时会重读文件。校验或关键词同步失败时不应应用未确认的布局。
+            directory = os.path.dirname(os.path.abspath(self.settings_file))
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                             delete=False, prefix=".settings-") as f:
+                staged = f.name
+                json.dump(config_data, f, indent=4, ensure_ascii=False)
             
             # 2. 批量更新数据库关键词（仅在关键词实际改变时才更新）
             if keyword_dict is not None and self.maps_db:
@@ -170,11 +178,22 @@ class SettingsHandler:
                 
                 # 仅当关键词有实际改变时才提交到数据库
                 if current_keywords != keyword_dict:
-                    map_daos.update_keywords_batch(self.maps_db, keyword_dict)
+                    with self.maps_db:
+                        map_daos.update_keywords_batch(self.maps_db, keyword_dict)
+                    keywords_saved = True
                 
+            os.replace(staged, self.settings_file)
+            staged = None
             return True, "设置及关键词已成功保存"
         except Exception as e:
-            return False, f"保存失败: {str(e)}"
+            note = "关键词已更新，" if keywords_saved else ""
+            return False, f"{note}设置保存失败: {e}"
+        finally:
+            if staged:
+                try:
+                    os.remove(staged)
+                except OSError:
+                    self.logger.warning("无法清理临时设置文件")
     
     def get_all_configs_for_export(self, config_type):
         """根据类型获取全量背板数据，用于 Excel 导出"""

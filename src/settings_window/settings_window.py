@@ -30,6 +30,7 @@ from src.settings_window.widgets import (
 )
 from src.settings_window.excel_dialogs import CONFIG_LABELS, choose_excel, excel_message
 from src.settings_window.title_bar import AeroTitleBar
+from src.settings_window.alert_layout_editor import AlertLayoutEditor
 from src.settings_window.theme import build_settings_qss
 from src.settings_window.dpi_scaling import (
     get_settings_window_dpi_scale,
@@ -102,6 +103,7 @@ class SettingsWindow(QDialog):
         self.logger = get_logger("setting window")
         self.current_config = self.data_handler.load_config()
         self.original_config = copy.deepcopy(self.current_config)
+        self.layout_editor = None
         self.widgets = {}
         self._dpi, self._dpi_scale = get_settings_window_dpi_scale(parent)
 
@@ -356,6 +358,8 @@ class SettingsWindow(QDialog):
         builder.create_data_management_tab(self)
         builder.create_interface_tab(self)
         builder.create_auto_alert_tab(self)
+        self.layout_editor = AlertLayoutEditor(self)
+        self.tabs.addTab(self.layout_editor, "提醒布局")
         builder.create_map_settings_tab(self)
         builder.create_mutation_settings_tab(self)
         builder.create_hotkey_tab(self)
@@ -753,6 +757,8 @@ class SettingsWindow(QDialog):
                 val = widget.value()
 
             new_values[key] = val
+        if self.layout_editor is not None:
+            new_values.update(self.layout_editor.values())
         return new_values
 
     def on_import_excel(self, config_type):
@@ -874,6 +880,10 @@ class SettingsWindow(QDialog):
                                 l_name = lang_map.get(lang, lang)
                                 report.append(f"【ROI-{l_name}】{label}: {o_lang.get(reg)} -> {n_lang.get(reg)}")
 
+                elif key == 'ALERT_LAYOUT' and self.layout_editor is not None:
+                    report.append("【提醒布局】" + self.layout_editor.change_summary())
+                elif self.layout_editor is not None and key in self.layout_editor.legacy:
+                    continue
                 elif key == 'MAP_SEARCH_KEYWORDS':
                     old_keys = norm_old.keys() if isinstance(norm_old, dict) else set()
                     new_keys = norm_new.keys() if isinstance(norm_new, dict) else set()
