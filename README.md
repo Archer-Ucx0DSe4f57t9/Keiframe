@@ -69,6 +69,7 @@ Keiframe/
 │   ├── game_state_service.py           # 6119 轮询、截图和共享游戏状态
 │   ├── game_readers/                   # 底层画面识别器
 │   ├── map_handlers/                   # 地图时间线、分支和特殊地图状态机
+│   │   ├── vermillion/                 # 熔火危机小地图连续观测与波次预测
 │   │   └── malwarfare/                 # 净网 Handler、事件与 1920/2560/3840 Runtime
 │   ├── event_managers_and_notifiers/   # 倒计时、突变、神器、补给和敌方组成提醒
 │   ├── presentation_modules/           # Toast、文字覆盖层和声音播放
@@ -111,6 +112,15 @@ Keiframe/
 设置窗口支持地图/突变时间线的 Excel 导入导出。文件选择和操作提示沿用设置页的深色主题与简体中文，不随游戏语言切换。导入会覆盖涉及对象的原有数据库记录，修改数据前应先保留对应数据库备份。
 
 ## 验证
+
+“熔火危机”的[小地图观测与波次预测模块](src/map_handlers/vermillion/)已支持按需订阅共享截图。主程序尚未自动启动本图监控或显示动态预测。以下测试使用合成事件和小地图图像，无需启动游戏。
+
+```powershell
+python -m unittest discover -s tests -p "test_vermillion_*.py"
+python -m unittest discover -s tests -p "test_vermillion_minimap.py"
+```
+
+要复现完整仿真，在仓库根目录运行 `python -B -S -m tests.test_vermillion_simulation`。脚本使用固定随机种子比较 20 万局连续时间样本和每组 2 万局的整秒样本。`-S` 避免第三方同名 `tests` 包遮蔽本地目录。误差和窗口命中率统计第 4～8 波首见前至少 1 秒已有预测的样本，缺少预测的次数单列为 `unavailable`。未确认率按第 1～8 波全部记录计算。仿真不衡量实际截图识别率。
 
 主程序从 `resources/templates/dialogue_portrait/portrait_templates.npz` 加载头像框模板。离线工具重建的模板只写入测试目录。以下命令使用本地的 `ref/`、`pos/`、`neg/` 截图目录，分别重建三族模板、评估全部标注截图和验证防抖等行为。截图不随仓库分发。
 

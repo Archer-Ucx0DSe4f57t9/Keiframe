@@ -160,6 +160,15 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 
 ### 4.4 地图层
 
+`src/map_handlers/vermillion/`（可独立订阅共享帧，尚未在地图加载时装配）
+
+- `minimap_ping_tracker.py` 的 `MinimapPingTracker.start_continuous_monitor(game_id)` 返回本次会话 ID。后台线程只处理该局的新帧，按区域跟踪首见、移动、离开和空帧。截图失效、采样时钟缺失或帧间隔超过 0.75 秒中断覆盖，恢复时已有的点须先离开或消失。采集时钟不参与波次计算。
+- 调用方用 `drain_observations(id)` 按顺序取出事件，再用 `tracker.geometry.candidate(event)` 筛选。队列默认最多 128 条，合并同一轨迹的移动，优先丢弃移动或空帧，关键证据丢失时显式报告中断。`stop_monitor(id)`、`reset()` 和 `shutdown()` 仅撤销自身订阅并清空队列。旧回调不能写入新会话。
+- `observations.py` 的 `SpawnFilter` 按未平滑首见中心过滤西、东北、南、东南四个区域。默认采用 264×259 内框、上下留边、世界坐标 20 格搜索半径，支持调整内框偏移与无留边模式。搜索半径和内框均待实测。`ping_shapes.py` 复用高亮红色掩码和菱形评分，边缘裁切时依据可见斜边和独立核心定位。初始半径至少 14 像素，收缩至少 3 像素且不少于 15%，两帧中心偏移至多 8 像素。保留核心或短暂遮挡时保持同一轨迹，连续缺失至少 0.15 秒后释放。
+- `VermillionWavePredictor.advance(game_second, observations)` 接收本局单调游戏时间和本轮新增的 `SpawnCandidate`，返回不可变的 `WaveSnapshot`。调用方负责空间筛选、区分新亮起与持续脉冲，并在换局时调用 `reset()`。同一次亮起重投须沿用相同的 `observation_id`。候选按首见时间处理，允许同一秒再提交确认结果。
+- `timing.py` 分开维护计划偏差估计、可行区间和可见时间。前两波仅校准延迟。第 3～8 波按累计偏差符号约束计划窗口，历史不足时保留多种可能。加时以第 8 波触发与 25:00 两者较晚者为起点，每 120 秒一次，漏波不改变节拍。
+- `predictor.py` 保留有歧义的候选，按时间和位置组合判断第 4 波分兵，最多累计一次。先消费已送达的证据，再检查完整时段、可见延迟及确认余量。超过预测窗口本身不会推进波次。漏检行标为未确认，不补记实际时间。算法不依赖 Qt、截图、DAO 或全局状态。
+
 `src/map_handlers/IdentifyMap.py`
 
 - 根据玩家数量和特定槽位的多语言单位名识别地图。
@@ -212,7 +221,7 @@ DPI 初始化顺序不可随意改变。主 UI 模块过早导入 PyQt，可能�
 - `ocr_provider.py`：提供与识别器解耦的 OCRProvider 接口；其中的 RapidOCR provider 和 Tesseract provider 仅用于 benchmark、开发测试和回归比较，不进入生产装配。
 - `white_supply_recognizer.py`：从白色 UI 数字读取当前/最大补给。截图服务在缩放前复制三档尺寸的原生人口裁片，并在同一把 `screenshot_lock` 下与原生尺寸、标准截图更新。`SupplyNotifier` 释放锁后按游戏语言选择独立的 V3 字形质心模型，再按原生宽度选参数。模型缺失、拒识或原生裁片丢失时不猜读；仅对三档以外的已知英文客户端尺寸保留标准帧滑窗模板路径。
 - `dialogue_portrait_detector.py`：用 `resources/templates/dialogue_portrait/portrait_templates.npz` 匹配 16:9 画面左侧头像框的四边 Sobel 梯度。跳过菜单和黑屏，连续两帧达到 0.45 确认出现，连续三帧不超过 0.30 确认消失。
-- `minimap_red_dot_detector.py`：对小地图局部区域进行多帧红点跟踪与评分。
+- `minimap_red_dot_detector.py`：对小地图局部区域进行多帧红点跟踪与评分。可通过 `subscribe_frames()` 在同一 worker 订阅只读裁片、捕获时间、截屏时的游戏秒和游戏 ID。存在订阅时，在原点 (27, 807) 的 264×259 标准裁片右侧多取 16 像素，旧地图仍只使用原区域。截图锁只保护读取和复制，识别、分发在锁外执行。
 - `cradle_of_death_countdown_recognizer.py` 为旧版离线模板调试器保留导入入口。死亡摇篮识别与提醒代码集中在 `src/map_handlers/Cradle of Death/`。
 
 识别器依赖 `resources/templates/`，其输出应是结构化数据而不是 UI 操作。

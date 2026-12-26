@@ -57,6 +57,7 @@ settings.json
 !/tests/test_artifact_alert_settings.py
 !/tests/test_alert_layout_*.py
 !/tests/test_enemy_composition_notifier.py
+!/tests/test_vermillion_*.py
 
 #project embeddable required
 !/python/*.pyd

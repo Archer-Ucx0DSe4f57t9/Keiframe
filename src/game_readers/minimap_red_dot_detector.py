@@ -15,7 +15,7 @@ import time
 import uuid
 import threading
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -40,6 +40,7 @@ except Exception:
 Point = Tuple[float, float]
 BBox = Tuple[int, int, int, int]       # x, y, w, h
 Region = Tuple[int, int, int, int]     # x1, y1, x2, y2
+FrameConsumer = Callable[[Optional[np.ndarray], float, Optional[int], Any], None]
 
 
 @dataclass
@@ -1081,6 +1082,7 @@ class MinimapRedDotDetector:
 
         self._lock = threading.RLock()
         self._monitors: Dict[str, _MonitorState] = {}
+        self._frame_consumers: Dict[str, FrameConsumer] = {}
 
         self._stop_event = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
@@ -1265,8 +1267,25 @@ class MinimapRedDotDetector:
 
         return removed
 
+    def subscribe_frames(self, consumer: FrameConsumer) -> str:
+        """Deliver read-only minimap frames on this worker, with 16px right
+        context, capture time, sampled game second and game ID. None signals
+        unavailable coverage. A callback already in flight may finish on stop.
+        """
+        key = str(uuid.uuid4())
+        with self._lock:
+            self._frame_consumers[key] = consumer
+        self.start_worker()
+        return key
+
+    def unsubscribe_frames(self, key: str) -> None:
+        with self._lock:
+            self._frame_consumers.pop(key, None)
+
     def has_active_monitors(self) -> bool:
         with self._lock:
+            if self._frame_consumers:
+                return True
             now = time.perf_counter()
             for monitor in self._monitors.values():
                 self._refresh_monitor_expired_state(monitor, now)
@@ -1287,29 +1306,40 @@ class MinimapRedDotDetector:
         now = time.perf_counter()
 
         with self._lock:
-            if not self._monitors:
+            consumers = tuple(self._frame_consumers.values())
+            if not self._monitors and not consumers:
                 return
 
             for monitor in self._monitors.values():
                 self._refresh_monitor_expired_state(monitor, now)
 
-            if not any(m.active for m in self._monitors.values()):
+            active = any(m.active for m in self._monitors.values())
+            if not active and not consumers:
                 return
 
-        minimap_bgr, screenshot_ts, game_second, reason = self._copy_minimap_roi()
+        minimap_bgr, screenshot_ts, game_second, game_id, reason = self._copy_minimap_roi(
+            right_padding=16 if consumers else 0
+        )
 
         if minimap_bgr is None:
             self._mark_active_monitors_invalid(reason)
+        elif screenshot_ts <= self._last_processed_screenshot_ts:
             return
+        else:
+            self._last_processed_screenshot_ts = screenshot_ts
+            self._frame_id += 1
+            if active:
+                self._process_minimap(minimap_bgr[:, :self.MINIMAP_BASE_W], screenshot_ts,
+                                      self._frame_id, game_second)
 
-        # 同一张截图不重复处理。
-        if screenshot_ts <= self._last_processed_screenshot_ts:
-            return
-
-        self._last_processed_screenshot_ts = screenshot_ts
-        self._frame_id += 1
-
-        self._process_minimap(minimap_bgr, screenshot_ts, self._frame_id, game_second)
+        if consumers and minimap_bgr is not None:
+            minimap_bgr.flags.writeable = False
+        for consumer in consumers:
+            try:
+                consumer(minimap_bgr, screenshot_ts if minimap_bgr is not None else now,
+                         game_second, game_id)
+            except Exception:
+                logger.exception("Minimap frame consumer error")
 
     def _process_minimap(self, image, captured_at, frame_id, game_second):
         candidates = self._analyzer.analyze(image)
@@ -1320,7 +1350,7 @@ class MinimapRedDotDetector:
         self._update_monitors_with_candidates(candidates, captured_at, frame_id,
                                               game_second, hot, diamonds)
 
-    def _copy_minimap_roi(self):
+    def _copy_minimap_roi(self, right_padding=0):
         """
         从全局截图复制小地图 ROI。
         """
@@ -1328,39 +1358,41 @@ class MinimapRedDotDetector:
             screenshot = state.latest_screenshot
             screenshot_ts = float(state.screenshot_captured_at or state.screenshot_timestamp or 0.0)
             game_second = state.screenshot_game_second
+            game_id = state.screenshot_game_id
 
             if screenshot is None:
-                return None, screenshot_ts, None, "no_screenshot"
+                return None, screenshot_ts, None, game_id, "no_screenshot"
 
             if screenshot_ts <= 0:
-                return None, screenshot_ts, None, "invalid_screenshot_timestamp"
+                return None, screenshot_ts, None, game_id, "invalid_screenshot_timestamp"
 
             if time.perf_counter() - screenshot_ts > self.max_screenshot_age_s:
-                return None, screenshot_ts, None, "stale_screenshot"
+                return None, screenshot_ts, None, game_id, "stale_screenshot"
 
             h, w = screenshot.shape[:2]
             scale = self._get_effective_scale(w)
 
             x = int(round(self.MINIMAP_BASE_X * scale))
             y = int(round(self.MINIMAP_BASE_Y * scale))
-            roi_w = int(round(self.MINIMAP_BASE_W * scale))
+            target_width = self.MINIMAP_BASE_W + right_padding
+            roi_w = int(round(target_width * scale))
             roi_h = int(round(self.MINIMAP_BASE_H * scale))
 
             if x < 0 or y < 0 or x + roi_w > w or y + roi_h > h:
-                return None, screenshot_ts, None, "minimap_roi_out_of_range"
+                return None, screenshot_ts, None, game_id, "minimap_roi_out_of_range"
 
             minimap = screenshot[y:y + roi_h, x:x + roi_w].copy()
 
         # 如果将来未强制缩放到 1920 宽，这里把小地图 ROI 统一缩回基准大小，
         # 让后续检测阈值继续按 264x259 工作。
-        if minimap.shape[1] != self.MINIMAP_BASE_W or minimap.shape[0] != self.MINIMAP_BASE_H:
+        if minimap.shape[1] != target_width or minimap.shape[0] != self.MINIMAP_BASE_H:
             minimap = cv2.resize(
                 minimap,
-                (self.MINIMAP_BASE_W, self.MINIMAP_BASE_H),
+                (target_width, self.MINIMAP_BASE_H),
                 interpolation=cv2.INTER_AREA,
             )
 
-        return minimap, screenshot_ts, game_second, None
+        return minimap, screenshot_ts, game_second, game_id, None
 
     def _get_effective_scale(self, screenshot_width: int) -> float:
         """
