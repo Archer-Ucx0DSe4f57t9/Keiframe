@@ -6,6 +6,7 @@ from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtCore import Qt
 from src.utils.fileutil import get_resources_dir
 from src.map_handlers.map_event_manager import MapEventManager
+from src.map_handlers.vermillion import handler as vermillion
 from src.map_handlers.malwarfare.malwarfare_event_manager import (
     MapwarfareEventManager,
 )
@@ -139,13 +140,14 @@ def handle_map_selection(window, map_name):
         return 0.6,0.4
     """处理地图选择变化事件 (原 TimerWindow.on_map_selected)"""
     # 检查是否是由用户手动选择触发的
+    keep_vermillion = vermillion.prepare_selection(window, map_name)
     if hasattr(window, 'toast_manager') and window.toast_manager:
         if map_name == "死亡摇篮" and getattr(window, "cradle_handler", None) is not None:
             # Race recognition reloads the same DB table. Keep active wave warning/sound state.
             for alert_id in tuple(window.toast_manager.map_alerts):
                 if not alert_id.startswith("cradle_of_death_phase_"):
                     window.toast_manager.remove_alert(alert_id)
-        else:
+        elif not keep_vermillion:
             window.toast_manager.clear_all_alerts()
         
         # 添加日志记录，帮助调试地图选择来源
@@ -251,7 +253,8 @@ def handle_map_selection(window, map_name):
 
     else:
         window.logger.info(f"使用标准地图 '{map_name}'，正在启用 MapEventManager。")
-        window.map_event_manager = MapEventManager(window.table_area, window.toast_manager, window.logger)
+        if not keep_vermillion:
+            window.map_event_manager = MapEventManager(window.table_area, window.toast_manager, window.logger)
         window.is_map_Malwarfare = False
         
         if window.malwarfare_handler is not None:
@@ -402,6 +405,10 @@ def handle_map_selection(window, map_name):
                         hero_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                         hero_item.setForeground(QBrush(QColor(255, 255, 255)))
                         window.table_area.setItem(row, 4, hero_item)
+        if map_name == vermillion.MAP_NAME:
+            if not map_data:
+                window.table_area.setRowCount(0)
+            vermillion.bind_schedule(window, map_data or ())
     except Exception as e:
         window.logger.error(f'加载地图数据时出错: {str(e)}\n{traceback.format_exc()}')
 

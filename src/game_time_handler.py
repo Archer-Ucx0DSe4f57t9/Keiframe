@@ -147,7 +147,7 @@ def update_game_time(window):
                                     is_in_game=window.game_state.is_in_game,
                                 )
 
-                            if not map_variant_switched:
+                            if not map_variant_switched and getattr(window, "vermillion_handler", None) is None:
                                 window.map_event_manager.update_events(
                                     current_seconds,
                                     window.game_state.is_in_game,
@@ -185,6 +185,11 @@ def update_game_time(window):
         else:
             window.logger.debug('未获取到有效的游戏时间数据')
             window.time_label.setText("00:00")
+
+        # A minimap confirmation can arrive after this second's first UI tick.
+        vermillion = getattr(window, "vermillion_handler", None)
+        if vermillion is not None:
+            vermillion.tick()
 
         # DB alerts occupy the top rows. Refresh the wave after their IDs are known.
         remaining = update_cradle_of_death(window)

@@ -54,6 +54,7 @@ class AppRuntime:
         window.toast_manager = ToastManager(window)
         window.map_event_manager = None
         window.cradle_handler = None
+        window.vermillion_handler = None
         window.is_map_Malwarfare = False
         window.malwarfare_handler = None
         window.auto_map_variant_switching = False
@@ -245,6 +246,8 @@ class AppRuntime:
         window = self.window
 
         shared_sound_manager.reset()
+        if getattr(window, "vermillion_handler", None) is not None:
+            window.vermillion_handler.reset()
         map_loader.stop_cradle_of_death(window)
         window.logger.info("收到新游戏信号，正在重置识别器和游戏状态")
         if (
@@ -317,6 +320,8 @@ class AppRuntime:
 
         try:
             game_state_service.state.app_closing = True
+            if getattr(window, "vermillion_handler", None) is not None:
+                window.vermillion_handler.shutdown()
             self._clear_alert_layout(closing=True)
             shared_sound_manager.shutdown()
             if hasattr(window, "map_variant_auto_resolver"):
@@ -398,6 +403,8 @@ class AppRuntime:
 
         try:
             # This exit path may still receive a queued game timer tick.
+            if getattr(window, "vermillion_handler", None) is not None:
+                window.vermillion_handler.shutdown()
             self._clear_alert_layout(closing=True)
             shared_sound_manager.shutdown()
             window._cradle_tracking_closed = True

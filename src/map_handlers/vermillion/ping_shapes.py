@@ -6,7 +6,9 @@ import math
 import cv2
 import numpy as np
 
-from src.game_readers.bright_diamond import hot_red_mask, observe
+from src.game_readers.bright_diamond import (
+    HOT_RED_MIN_VALUE, fits_expanded_core, hot_red_mask, is_expanded_core, observe,
+)
 from src.game_readers.minimap_red_dot_detector import RedDotFrameAnalyzer
 from src.map_handlers.vermillion.observations import Point, SpawnFilter
 
@@ -29,15 +31,38 @@ class PingShapes:
         self.geometry = geometry
         self._analyzer = RedDotFrameAnalyzer()
 
+    def _mask(self, image):
+        # A translucent overlay can dim the entire map. Ignore the HUD margin
+        # and a few bright outliers, and require non-red scenery as a reference.
+        g = self.geometry
+        inner = image[max(0, int(g.top)):int(g.top + g.height),
+                      max(0, int(g.left)):int(g.left + g.width)]
+        if not inner.size:
+            return hot_red_mask(image), False
+        dark = cv2.inRange(inner, (0, 0, 0), (HOT_RED_MIN_VALUE - 1,) * 3)
+        outliers = max(1, dark.size // 1000)
+        if dark.size - cv2.countNonZero(dark) < outliers:
+            reference = cv2.max(inner[:, :, 0], inner[:, :, 1]).ravel()
+            peak = int(np.partition(reference, -outliers)[-outliers])
+            if peak >= 80:
+                return hot_red_mask(cv2.convertScaleAbs(image, alpha=255 / peak)), True
+        return hot_red_mask(image), False
+
     def analyze(self, image):
         """Keep the measured core even when the outer ring is asymmetric."""
-        mask = hot_red_mask(image)
+        mask, dimmed = self._mask(image)
         _, labels, stats, centers = cv2.connectedComponentsWithStats(mask)
-        cores = [tuple(map(float, center)) for (_, _, w, h, area), center in zip(stats[1:], centers[1:])
-                 if 3 <= area <= 95 and 2 <= w <= 11 and 2 <= h <= 11]
+        cores = []
+        expanded = {}
+        for label, (_, _, w, h, area) in enumerate(stats[1:], 1):
+            center = tuple(map(float, centers[label]))
+            if 3 <= area <= 95 and 2 <= w <= 11 and 2 <= h <= 11:
+                cores.append(center)
+            elif is_expanded_core(labels, label, stats[label]):
+                expanded[label] = center
         pulses = []
         for label, (x, y, w, h, area) in enumerate(stats[1:], 1):
-            if not (19 <= h <= 59 and h * 0.48 <= w <= h * 1.15 and area >= h):
+            if label in expanded or not (19 <= h <= 59 and h * 0.48 <= w <= h * 1.15 and area >= h):
                 continue
             # The vertical extent survives horizontal clipping. At least one
             # horizontal tip must agree with the independently measured core.
@@ -60,7 +85,12 @@ class PingShapes:
             # visible. A sliver of a clipped core cannot locate a new ping.
             if min(cx - x, x + w - 1 - cx) < 3:
                 continue
-            nearby = [point for point in cores if math.dist((cx, cy), point) <= 3]
+            # On a dim map only accept a verified nested diamond, never a
+            # small red unit or a warning ring around it.
+            nearby = [] if dimmed else [point for point in cores if math.dist((cx, cy), point) <= 3]
+            nearby.extend(point for i, point in expanded.items()
+                          if fits_expanded_core(stats[i, cv2.CC_STAT_HEIGHT], h)
+                          and math.dist((cx, cy), point) <= 3)
             if len(nearby) != 1:
                 continue
             center = nearby[0]
@@ -75,4 +105,4 @@ class PingShapes:
             if any(np.count_nonzero(edges & (side * dy > 0)) < radius for side in (-1, 1)):
                 continue
             pulses.append(Pulse(center, radius, clipped))
-        return mask, pulses, cores
+        return mask, pulses, cores + list(expanded.values())

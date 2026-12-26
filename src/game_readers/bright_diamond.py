@@ -10,13 +10,14 @@ import numpy as np
 
 BBox = tuple[int, int, int, int]
 PAIR_SECONDS = 0.75
+HOT_RED_MIN_VALUE = 140
 
 
 def hot_red_mask(bgr):
     b, g, r = cv2.split(bgr.astype(np.int16))
     hue, saturation, value = cv2.split(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV))
     return (
-        ((hue <= 8) | (hue >= 172)) & (saturation >= 185) & (value >= 140)
+        ((hue <= 8) | (hue >= 172)) & (saturation >= 185) & (value >= HOT_RED_MIN_VALUE)
         & (r - g >= 70) & (r - b >= 70) & (g <= 90) & (b <= 90)
     ).astype(np.uint8)
 
@@ -43,17 +44,38 @@ class BrightDiamond:
         return old_large >= 28 and large <= old_large * 0.85 and small <= old_small * 0.90
 
 
+def fits_expanded_core(core_height, outer_height):
+    # The inner diamond spans about 68% of the flash. Vertical tips survive HUD clipping.
+    return 0.55 <= core_height / outer_height <= 0.78
+
+
+def is_expanded_core(labels, label, stats):
+    """The initial flash has a filled inner diamond, before the small dot appears."""
+    x, y, w, h, area = map(int, stats)
+    if not (12 <= h <= 36 and 0.85 <= w / h <= 1.15 and 0.38 <= area / (w * h) <= 0.62):
+        return False
+    ys, xs = np.nonzero(labels[y:y + h, x:x + w] == label)
+    distance = np.abs(2 * xs / (w - 1) - 1) + np.abs(2 * ys / (h - 1) - 1)
+    # Allow antialiasing and the narrow dark seam through the inner diamond.
+    return np.mean(distance <= 1.15) >= 0.90 and np.mean(distance < 0.5) >= 0.08
+
+
 def _central_component(mask, x, y):
     """Only a distinct central island can establish core containment."""
     h, w = mask.shape
-    _, _, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(mask, connectivity=8)
     core = None
-    for (cx, cy), (left, top, cw, ch, area) in zip(centers[1:], stats[1:]):
-        if (area >= 3 and cw <= w * 0.55 and ch <= h * 0.55
-                and math.dist((cx, cy), ((w - 1) / 2, (h - 1) / 2)) <= 3):
-            if core is not None:
-                return None
-            core = (x + int(left), y + int(top), int(cw), int(ch))
+    for label, (cx, cy) in enumerate(centers[1:], 1):
+        left, top, cw, ch, area = stats[label]
+        if area < 3 or math.dist((cx, cy), ((w - 1) / 2, (h - 1) / 2)) > 3:
+            continue
+        if cw > w * 0.55 or ch > h * 0.55:
+            if not (fits_expanded_core(ch, h) and fits_expanded_core(cw, w)
+                    and is_expanded_core(labels, label, stats[label])):
+                continue
+        if core is not None:
+            return None
+        core = (x + int(left), y + int(top), int(cw), int(ch))
     return core
 
 
