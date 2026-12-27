@@ -136,20 +136,16 @@ python -m unittest discover -s tests -p "test_vermillion_integration.py"
 
 通用红点模块与熔火危机共用菱形识别和跨帧确认。运行 `python -m unittest discover -s tests -p "test_minimap_red_dot_pulse.py"` 检查窗口模式的区域过滤、核心边界与重复计数。
 
-将环境变量 `SC2_PING_RECORDINGS` 指向同时含有 `SC2_20261226_233002.mp4` 和 `SC2_20261226_225926.mp4` 的目录后，运行 `python -m unittest discover -s tests -p "test_vermillion_ping_flash.py"` 可回放首亮片段。前者检查中右侧 6 次菱形收缩，后者按画面逐次标注，检查熔火危机 9 次红点亮起（含分兵）。测试只验证画面识别，不用录像时间预测波次。未设置变量时跳过两项录像测试。
-
-将 `SC2_TVP_FULL_REPLAY` 指向含有 `SC2_20261227_003805.mp4`、`SC2_20261226_225926.mp4` 和 `SC2_20261226_174727.mp4` 的目录，运行 `python -m unittest discover -s tests -p "test_vermillion_continuous_replay.py"` 可逐帧检查三局录像。每局沿用同一条观测流，检查亮起次数、区域和确认时间，另对新录像第 4、6、7 波比较通用窗口和连续观测的确认时间，同时模拟丢失首亮后的两帧。未设置变量时跳过，录像不随仓库分发。
+熔火危机和往日神庙的录像回放测试为可选项，默认跳过，不影响其余单元测试。
 
 实战出现「未确认」时，可在应用日志中搜索 `TVP wave=`，查看该波窗口到确认截止时的采样帧数、最大帧间隔与近期识别记录。
 
 要复现完整仿真，在仓库根目录运行 `python -B -S -m tests.test_vermillion_simulation`。脚本使用固定随机种子比较 20 万局连续时间样本和每组 2 万局的整秒样本。`-S` 避免第三方同名 `tests` 包遮蔽本地目录。误差和窗口命中率统计第 4～8 波首见前至少 1 秒已有预测的样本，缺少预测的次数单列为 `unavailable`。未确认率按第 1～8 波全部记录计算。仿真不衡量实际截图识别率。
 
-主程序从 `resources/templates/dialogue_portrait/portrait_templates.npz` 加载头像框模板。离线工具重建的模板只写入测试目录。以下命令使用本地的 `ref/`、`pos/`、`neg/` 截图目录，分别重建三族模板、评估全部标注截图和验证防抖等行为。截图不随仓库分发。
+主程序从 `resources/templates/dialogue_portrait/portrait_templates.npz` 加载头像框模板。以下命令可检查头像框识别的防抖、暂停和画面尺寸校验逻辑。依赖额外截图的用例在缺少样本时跳过。
 
 ```powershell
 $portrait = "tests/dialogue box avatar recognition"
-python "$portrait/build_templates.py"
-python "$portrait/eval_portrait.py"
 python -m unittest discover -s "$portrait" -p "test_portrait.py"
 ```
 
@@ -169,8 +165,6 @@ python -m unittest discover -s tests -p "test_dialogue_portrait_detector.py"
 python -m unittest tools.cod_countdown.test_reader
 git diff --check
 ```
-
-将环境变量 `SC2_TEMPLE_RECORDINGS` 指向含 12 段标注 MP4 的目录后，神庙测试还会回放不同采样步长、相位和时钟偏差下的双证据判断。
 
 不要直接运行无筛选的 `unittest discover` 或 `pytest tests`：`tests/` 中包含依赖真实窗口、6119 API、截图样本或人工观察的调试脚本。
 图像识别、DPI、全局快捷键和覆盖层位置仍需要在 Windows 与实际游戏环境中手工验证。测试时应记录分辨率、Windows 缩放、游戏语言、ROI 和识别阈值。
