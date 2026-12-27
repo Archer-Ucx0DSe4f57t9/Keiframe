@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import QPoint
+from PyQt5.QtCore import QPoint, QEvent, Qt
+from PyQt5.QtGui import QKeyEvent
+from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLineEdit
 
 from src import config
@@ -34,20 +36,39 @@ class VermillionSettingsTests(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
 
-    @patch.object(config, "VERMILLION_WAVE_SHORTCUT", "ctrl + shift + v")
+    @patch.object(config, "VERMILLION_WAVE_SHORTCUT", "")
     def test_wave_shortcut_round_trip(self):
         key = "VERMILLION_WAVE_SHORTCUT"
         self.assertTrue(self.handler.save_all({})[0])
         dialog = SettingsWindow()
         self.addCleanup(dialog.close)
         field = dialog.widgets[key]["widget"]
-        self.assertEqual(field.text(), "ctrl + shift + v")
+        self.assertEqual(field.text(), "")
         field.setText("alt + f7")
         self.assertTrue(self.handler.save_all({key: dialog.get_ui_values()[key]})[0])
         self.controller.apply_user_settings()
         self.assertEqual(config.VERMILLION_WAVE_SHORTCUT, "alt + f7")
         self.assertTrue(self.handler.save_all({key: 123})[0])
         self.assertEqual(self.handler.load_config()[key], "alt + f7")
+
+    @patch.object(config, "VERMILLION_WAVE_SHORTCUT", "ctrl + shift + v")
+    def test_clear_and_rebind_shortcut(self):
+        key = "VERMILLION_WAVE_SHORTCUT"
+        dialog = SettingsWindow()
+        self.addCleanup(dialog.close)
+        field = dialog.widgets[key]["widget"]
+        for code, name in [(Qt.Key_Delete, "del"), (Qt.Key_Backspace, "backspace")]:
+            QTest.keyClick(field, code, Qt.ControlModifier)
+            self.assertEqual(field.text(), "ctrl + " + name)
+            QTest.keyClick(field, code)
+            self.assertEqual(field.text(), "")
+            self.app.sendEvent(field, QKeyEvent(QEvent.KeyPress, code, Qt.NoModifier, "", True))
+            self.assertEqual(field.text(), "")
+            self.assertTrue(self.handler.save_all({key: dialog.get_ui_values()[key]})[0])
+            self.controller.apply_user_settings()
+            self.assertEqual(config.VERMILLION_WAVE_SHORTCUT, "")
+            QTest.keyClick(field, code)
+            self.assertEqual(field.text(), name)
 
     def test_legacy_settings_toggle_and_round_trip(self):
         self.assertTrue(self.handler.save_all({})[0])

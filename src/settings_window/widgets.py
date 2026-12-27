@@ -129,7 +129,8 @@ class HotkeyInput(QLineEdit):
     """快捷键录制控件"""
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setPlaceholderText("点击此处按下快捷键...")
+        self.setPlaceholderText("未设置，点击录入快捷键")
+        self.setToolTip("单按 Backspace 或 Del 清空，空白时可直接录入这两个键。")
         self.setReadOnly(True)
         self.current_keys = []
 
@@ -138,6 +139,13 @@ class HotkeyInput(QLineEdit):
         modifiers = event.modifiers()
         if key in [Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta]:
             return
+
+        if key in (Qt.Key_Backspace, Qt.Key_Delete) and modifiers in (Qt.NoModifier, Qt.KeypadModifier):
+            if event.isAutoRepeat():
+                return
+            if self.text():
+                self.clear()
+                return
 
         keys = []
         if modifiers & Qt.ControlModifier:
