@@ -113,6 +113,26 @@ class MinimapTests(unittest.TestCase):
         self.assertNotEqual(first.track_id, second.track_id)
         self.assertEqual(sum(e.kind == PingKind.LEFT for e in self.events), 2)
 
+    def test_fringe_pixels_release_old_track_but_a_central_core_does_not(self):
+        self.send(frame())
+        for r in (21, 14):
+            self.send(frame((WEST, r)))
+        for offset in (0, 4):
+            patch = frame()
+            patch[WEST[1] + offset, WEST[0] - 1:WEST[0] + 2] = RED
+            for _ in range(6):
+                self.send(patch)
+            self.assertEqual(sum(e.kind == PingKind.LEFT for e in self.events), int(offset != 0))
+        for r in (21, 14):
+            self.send(frame(((24, 124), r)))
+        self.assertEqual(len(appearances(self.events)), 2)
+
+    def test_ordinary_small_core_does_not_get_extra_confirmation_time(self):
+        self.send(frame())
+        for r in (21, 0, 0, 0, 0, 0, 0, 14):
+            self.send(frame((SE, r)))
+        self.assertFalse(appearances(self.events))
+
     def test_movement_split_and_merge_do_not_create_extra_confirmation(self):
         self.send(frame())
         for r in (21, 15):
@@ -233,6 +253,38 @@ class SharedWorkerTests(unittest.TestCase):
             self.detector._process_once()
             self.detector._process_once()
 
+    def test_diagnostics_are_windowed_and_cleared_on_reset(self):
+        self.feed(frame(), 2, 212)
+        self.feed(frame((SE, 23)), 2.1, 213)
+        self.feed(frame((SE, 15)), 2.3, 213)
+        details = self.tracker.diagnostics(213, 214)
+        self.assertIn("frames=2 max_gap=0.200s", details)
+        self.assertIn("213/SE_5/confirmed", details)
+        self.assertNotIn(self.key, details)
+        self.tracker.reset()
+        self.assertIn("frames=0", self.tracker.diagnostics(213, 214))
+
+    def test_subscribers_share_read_only_analysis_and_keep_raw_api(self):
+        seen, raw = [], []
+        extra = self.detector.subscribe_diamonds(lambda observation, *args: seen.append(observation))
+        original = self.detector.subscribe_frames(lambda image, *args: raw.append(image))
+        self.addCleanup(self.detector.unsubscribe_diamonds, extra)
+        self.addCleanup(self.detector.unsubscribe_frames, original)
+        analyzer = self.detector._analyzer
+        with patch.object(analyzer, "analyze_diamonds", wraps=analyzer.analyze_diamonds) as analyze:
+            self.feed(frame((SE, 23), width=280), 2, 212)
+            self.assertEqual(analyze.call_count, 1)
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(seen[0].mask.flags.writeable)
+        self.assertEqual(seen[0].pulses[0].center, SE)
+        self.assertEqual(raw[0].shape, (259, 280, 3))
+        self.assertFalse(raw[0].flags.writeable)
+        self.tracker.reset()
+        self.detector.unsubscribe_frames(original)
+        self.assertTrue(self.detector.has_active_monitors())
+        self.detector.unsubscribe_diamonds(extra)
+        self.assertFalse(self.detector.has_active_monitors())
+
     def test_shared_worker_to_predictor_and_independent_stop(self):
         other = self.detector.start_monitor(float("inf"))
         self.assertEqual(self.key, self.tracker.start_continuous_monitor("match"))
@@ -267,15 +319,16 @@ class SharedWorkerTests(unittest.TestCase):
         events = self.tracker.drain_observations(self.key)
         self.assertFalse(appearances(events))
         self.assertEqual(sum(e.kind == PingKind.INTERRUPTED for e in events), 2)
+        self.assertIn("213/missing_frame", self.tracker.diagnostics(212, 214))
 
     def test_new_session_ignores_late_callback_and_stop(self):
-        old_consumer, = self.detector._frame_consumers.values()
+        (old_consumer, _), = self.detector._diamond_consumers.values()
         self.feed(frame(), 2, 212)
         self.tracker.reset()
         self.tracker.reset()
         new = self.tracker.start_continuous_monitor("match")
         self.assertNotEqual(self.key, new)
-        old_consumer(frame(), 2.1, 213, "match")
+        old_consumer(self.detector._analyzer.analyze_diamonds(frame()), 2.1, 213, "match")
         self.tracker.stop_monitor(self.key)
         self.feed(frame(), 2.2, 214)
         self.assertFalse(self.tracker.drain_observations(self.key))

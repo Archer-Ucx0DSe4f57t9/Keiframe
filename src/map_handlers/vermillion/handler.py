@@ -2,6 +2,7 @@
 
 from src.map_handlers.vermillion.event_manager import VermillionEventManager
 from src.map_handlers.vermillion.minimap_ping_tracker import MinimapPingTracker
+from src.map_handlers.vermillion.observations import WaveStatus
 from src.map_handlers.vermillion.predictor import VermillionWavePredictor
 from src.map_handlers.vermillion.timeline import MAP_NAME, Schedule, VermillionTimeline
 from src.utils.logging_util import get_logger
@@ -47,7 +48,9 @@ class VermillionMapHandler:
             self.monitor = self.tracker.start_continuous_monitor(self.game_id)
         return True
 
-    def tick(self, force=False):
+    def tick(self, force=False, *, manual=False):
+        if manual and (self.snapshot is None or self.game_id != self.state.current_game_id):
+            return
         if not self.start():
             return
         second = self.state.game_time
@@ -66,12 +69,22 @@ class VermillionMapHandler:
                     self._pending.append(candidate)
         ready = [e for e in self._pending if e.confirmed_at <= now]
         self._pending = [e for e in self._pending if e.confirmed_at > now]
-        if not force and not ready and self._last_second == now:
+        if not force and not manual and not ready and self._last_second == now:
             return
         if self.state.current_game_id != self.game_id:
             self.reset()
             return
+        previous = self.snapshot
         self.snapshot = self.predictor.advance(now, ready)
+        if manual and previous is not None and previous.next_wave == self.snapshot.next_wave:
+            self.snapshot = self.predictor.confirm_manual()
+        if previous is not None and previous.next_wave < self.snapshot.next_wave:
+            row = self.snapshot.rows[previous.next_wave - 1]
+            if row.status == WaveStatus.UNCONFIRMED:
+                logger.warning("TVP wave=%s unconfirmed window=%s-%s deadline=%s %s",
+                               row.wave_id, previous.window_start, previous.window_end,
+                               previous.confirm_deadline,
+                               self.tracker.diagnostics(previous.window_start, previous.confirm_deadline))
         self._last_second = now
         self.timeline.render(self.snapshot, now)
         self.events.update_events(now, self.snapshot, self.schedule)

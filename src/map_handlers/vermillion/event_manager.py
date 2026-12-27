@@ -1,6 +1,8 @@
 """Game-time reminders for static DAO events and one live forecast."""
 
 from src import config
+from src.map_handlers.vermillion.observations import DisplayState, WaveStatus
+from src.map_handlers.vermillion.wave_text import wave_hint
 
 
 class VermillionEventManager:
@@ -8,9 +10,12 @@ class VermillionEventManager:
         self.state = state
         self.toast = toast
         self.attention_units = attention_units
-        self._active = set()
+        self._active = {}
         self._warned = set()
-        self._opened = set()
+        self._processed_rows = 0
+        self._confirmed_until = {}
+        self._waiting_wave = None
+        self._waiting_since = None
         self._last = None
 
     def reset(self):
@@ -18,8 +23,18 @@ class VermillionEventManager:
             self.toast.remove_alert(key)
         self._active.clear()
         self._warned.clear()
-        self._opened.clear()
+        self._processed_rows = 0
+        self._confirmed_until.clear()
+        self._waiting_wave = None
+        self._waiting_since = None
         self._last = None
+
+    def _show_waiting(self, wave, now):
+        # 中途进入也从第一次提示计时。同波重载、文案变化或提示到期都不重新计时。
+        if wave != self._waiting_wave:
+            self._waiting_wave = wave
+            self._waiting_since = now
+        return config.VERMILLION_WAIT_PERSISTENT or now - self._waiting_since < config.VERMILLION_WAIT_SECONDS
 
     def _details(self, event):
         if event is None:
@@ -32,6 +47,24 @@ class VermillionEventManager:
             if units:
                 details += f" 注意单位: {units}"
         return details
+
+    def _update_confirmations(self, now, rows, schedule, alerts):
+        # 按确认时的游戏秒计时。补充分兵信息或同图重载不会重播历史波次。
+        new_rows = rows[self._processed_rows:]
+        self._processed_rows = len(rows)
+        if not config.VERMILLION_WAIT_PERSISTENT or config.VERMILLION_WAIT_SECONDS <= 0:
+            self._confirmed_until.clear()
+            return
+        for row in new_rows:
+            if row.status == WaveStatus.CONFIRMED:
+                self._confirmed_until[row.wave_id] = now + config.VERMILLION_WAIT_SECONDS
+
+        for wave, deadline in list(self._confirmed_until.items()):
+            if now >= deadline:
+                del self._confirmed_until[wave]
+                continue
+            message = f"{wave_hint(wave).detail}｜已发现第{wave}波" + self._details(schedule.waves.get(wave))
+            alerts[f"map_event_tvp_{wave}"] = (None, message, None)
 
     def update_events(self, now, snap, schedule):
         wave = snap.next_wave
@@ -47,27 +80,24 @@ class VermillionEventManager:
                 message = f"{remaining:02d}秒后{event.label}\t{event.text}" + self._details(event)
                 alerts[f"map_event_tvp_static_{index}"] = (remaining, message, event.sound)
 
+        self._update_confirmations(now, snap.rows, schedule, alerts)
         key = f"map_event_tvp_{wave}"
         metadata = schedule.waves.get(wave)
-        if 0 < snap.remaining <= config.MAP_ALERT_SECONDS and wave not in self._opened:
-            message = f"{snap.remaining:02d}秒后进入第{wave}波窗口" + self._details(metadata)
+        if snap.display_state == DisplayState.WAITING and self._show_waiting(wave, now):
+            message = f"{wave_hint(wave).detail}｜第{wave}波随时可能出现" + self._details(metadata)
+            alerts[key] = (None, message, None)
+        elif 0 < snap.remaining <= config.MAP_ALERT_SECONDS:
+            message = (f"{wave_hint(wave).detail}｜{snap.remaining:02d}秒后进入第{wave}波窗口"
+                       + self._details(metadata))
             alerts[key] = (snap.remaining, message, metadata.sound if metadata else None)
-        elif 0 <= now - snap.window_start < 3:
-            if wave not in self._opened:
-                self._opened.add(wave)
-                message = f"第{wave}波随时可能出现" + self._details(metadata)
-                alerts[key] = (None, message, None)
-            elif key in self._active:
-                # Keep the brief notice without republishing on every tick.
-                alerts[key] = None
-
-        for obsolete in self._active.difference(alerts):
+        previous = self._active
+        for obsolete in previous.keys() - alerts.keys():
             self.toast.remove_alert(obsolete)
-        self._active = set(alerts)
+        self._active = alerts
         for identity, payload in alerts.items():
-            if payload is None:
-                continue
             remaining, message, sound = payload
+            if remaining is None and previous.get(identity) == payload and self.toast.is_alert_visible(identity):
+                continue
             if identity in self._warned:
                 sound = None
             self.toast.show_map_countdown_alert(identity, remaining, message, True, sound)

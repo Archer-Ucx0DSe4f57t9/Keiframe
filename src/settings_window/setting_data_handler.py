@@ -77,6 +77,7 @@ class SettingsHandler:
             try:
                 with open(self.settings_file, 'r', encoding='utf-8') as f:
                     user_config = json.load(f)
+                    config.validate_vermillion_settings(user_config)
                     if 'ALERT_LAYOUT' in user_config:
                         # Layout versions are complete snapshots, just like startup overrides.
                         base_config['ALERT_LAYOUT'] = user_config.pop('ALERT_LAYOUT')

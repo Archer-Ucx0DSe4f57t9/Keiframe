@@ -7,6 +7,7 @@ from PyQt5.QtCore import Qt
 from src.utils.fileutil import get_resources_dir
 from src.map_handlers.map_event_manager import MapEventManager
 from src.map_handlers.vermillion import handler as vermillion
+from src.map_handlers.vermillion.timeline import format_standard_wave
 from src.map_handlers.malwarfare.malwarfare_event_manager import (
     MapwarfareEventManager,
 )
@@ -387,6 +388,8 @@ def handle_map_selection(window, map_name):
                         event_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                         event_item.setForeground(QBrush(QColor(255, 255, 255)))
                         window.table_area.setItem(row, 1, event_item)
+                        if map_name == vermillion.MAP_NAME:
+                            format_standard_wave(window.table_area, row, map_row["time"]["value"], event_text)
     
                         # 3. 兵种/备注单元格 (列 2)
                         army_item = QTableWidgetItem(army_text)

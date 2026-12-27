@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 from src.game_readers.bright_diamond import (
-    PAIR_SECONDS, BrightDiamond, find_diamonds, hot_red_mask, observe,
+    PAIR_SECONDS, BrightDiamond, DiamondFrame, DiamondPair, analyze_diamonds, hot_red_mask, observe,
 )
 
 try:
@@ -40,6 +40,7 @@ except Exception:
 Point = Tuple[float, float]
 BBox = Tuple[int, int, int, int]       # x, y, w, h
 Region = Tuple[int, int, int, int]     # x1, y1, x2, y2
+DiamondConsumer = Callable[[Optional[DiamondFrame], float, Optional[int], Any], None]
 FrameConsumer = Callable[[Optional[np.ndarray], float, Optional[int], Any], None]
 
 
@@ -117,7 +118,7 @@ class _Track:
     last_seen: float
     confirmed: bool = False
     last_matched_frame_id: int = -1
-    bright_history: list[tuple[float, BrightDiamond]] = field(default_factory=list)
+    bright_history: list[DiamondPair] = field(default_factory=list)
     bright_evidence: Optional[str] = None
     legacy_hits: int = 0
     first_game_second: Optional[int] = None
@@ -257,6 +258,9 @@ class RedDotFrameAnalyzer:
 
         self.max_cluster_w = 28
         self.max_cluster_h = 28
+
+    def analyze_diamonds(self, image, bounds=(0, 0, 264, 259)) -> DiamondFrame:
+        return analyze_diamonds(image, self._score_diamond_candidate, bounds)
 
     def analyze(self, minimap_bgr: np.ndarray) -> List[_FrameCandidate]:
         if minimap_bgr is None or minimap_bgr.size == 0:
@@ -1082,6 +1086,7 @@ class MinimapRedDotDetector:
 
         self._lock = threading.RLock()
         self._monitors: Dict[str, _MonitorState] = {}
+        self._diamond_consumers: Dict[str, tuple[DiamondConsumer, BBox]] = {}
         self._frame_consumers: Dict[str, FrameConsumer] = {}
 
         self._stop_event = threading.Event()
@@ -1267,6 +1272,18 @@ class MinimapRedDotDetector:
 
         return removed
 
+    def subscribe_diamonds(self, consumer: DiamondConsumer, bounds: BBox = (0, 0, 264, 259)) -> str:
+        """Receive read-only evidence with 16px of right context. None means lost coverage."""
+        key = str(uuid.uuid4())
+        with self._lock:
+            self._diamond_consumers[key] = (consumer, bounds)
+        self.start_worker()
+        return key
+
+    def unsubscribe_diamonds(self, key: str) -> None:
+        with self._lock:
+            self._diamond_consumers.pop(key, None)
+
     def subscribe_frames(self, consumer: FrameConsumer) -> str:
         """Deliver read-only minimap frames on this worker, with 16px right
         context, capture time, sampled game second and game ID. None signals
@@ -1284,7 +1301,7 @@ class MinimapRedDotDetector:
 
     def has_active_monitors(self) -> bool:
         with self._lock:
-            if self._frame_consumers:
+            if self._frame_consumers or self._diamond_consumers:
                 return True
             now = time.perf_counter()
             for monitor in self._monitors.values():
@@ -1307,18 +1324,19 @@ class MinimapRedDotDetector:
 
         with self._lock:
             consumers = tuple(self._frame_consumers.values())
-            if not self._monitors and not consumers:
+            subscribers = tuple(self._diamond_consumers.values())
+            if not self._monitors and not consumers and not subscribers:
                 return
 
             for monitor in self._monitors.values():
                 self._refresh_monitor_expired_state(monitor, now)
 
             active = any(m.active for m in self._monitors.values())
-            if not active and not consumers:
+            if not active and not consumers and not subscribers:
                 return
 
         minimap_bgr, screenshot_ts, game_second, game_id, reason = self._copy_minimap_roi(
-            right_padding=16 if consumers else 0
+            right_padding=16 if consumers or subscribers else 0
         )
 
         if minimap_bgr is None:
@@ -1332,6 +1350,18 @@ class MinimapRedDotDetector:
                 self._process_minimap(minimap_bgr[:, :self.MINIMAP_BASE_W], screenshot_ts,
                                       self._frame_id, game_second)
 
+        # Reuse one immutable analysis per distinct padded ROI. Window monitors
+        # keep their original 264px crop so right-side HUD pixels cannot leak in.
+        frames = {}
+        for consumer, bounds in subscribers:
+            try:
+                if minimap_bgr is not None and bounds not in frames:
+                    frames[bounds] = self._analyzer.analyze_diamonds(minimap_bgr, bounds)
+                consumer(frames.get(bounds), screenshot_ts if minimap_bgr is not None else now,
+                         game_second, game_id)
+            except Exception:
+                logger.exception("Minimap diamond consumer error")
+
         if consumers and minimap_bgr is not None:
             minimap_bgr.flags.writeable = False
         for consumer in consumers:
@@ -1343,12 +1373,12 @@ class MinimapRedDotDetector:
 
     def _process_minimap(self, image, captured_at, frame_id, game_second):
         candidates = self._analyzer.analyze(image)
-        hot = hot_red_mask(image)
-        diamonds = find_diamonds(hot, self._analyzer._score_diamond_candidate)
+        frame = self._analyzer.analyze_diamonds(image)
+        diamonds = frame.window_candidates(self._analyzer._score_diamond_candidate)
         if self.debug:
             logger.debug("red dot frame candidates=%d bright=%d", len(candidates), len(diamonds))
         self._update_monitors_with_candidates(candidates, captured_at, frame_id,
-                                              game_second, hot, diamonds)
+                                              game_second, frame, diamonds)
 
     def _copy_minimap_roi(self, right_padding=0):
         """
@@ -1432,7 +1462,7 @@ class MinimapRedDotDetector:
         now: float,
         frame_id: int,
         game_second: Optional[int] = None,
-        hot=None,
+        frame: Optional[DiamondFrame] = None,
         diamonds=(),
     ) -> None:
         with self._lock:
@@ -1444,7 +1474,8 @@ class MinimapRedDotDetector:
 
                 observations = diamonds
                 empty_patch = True
-                if monitor.local_patch and hot is not None:
+                if monitor.local_patch and frame is not None:
+                    hot = frame.mask
                     x1, y1, x2, y2 = monitor.local_patch
                     empty_patch = cv2.countNonZero(hot[y1:y2, x1:x2]) < 12
                     local = observe(hot, monitor.local_patch,
@@ -1453,8 +1484,8 @@ class MinimapRedDotDetector:
                         observations = [local] + [d for d in diamonds
                                                   if math.dist(d.center, local.center) > 8]
                 region_candidates = self._region_candidates(candidates, observations, monitor)
-                self._update_monitor_tracks(monitor, region_candidates, now, frame_id)
-                if not region_candidates and empty_patch:
+                observed = self._update_monitor_tracks(monitor, region_candidates, now, frame_id, frame)
+                if not observed and empty_patch:
                     monitor.last_empty_second = game_second
                     if monitor.game_window is not None:
                         monitor.empty_seconds.add(game_second)
@@ -1480,8 +1511,7 @@ class MinimapRedDotDetector:
                                               score=max(legacy.score, diamond.score),
                                               core_bbox=diamond.core or legacy.core_bbox)
             else:
-                candidates.append(_FrameCandidate(diamond.center, diamond.bbox, diamond.core,
-                                                  diamond.score, False, diamond, False))
+                candidates.append(self._bright_candidate(diamond))
 
         eligible = []
         for candidate in candidates:
@@ -1500,8 +1530,10 @@ class MinimapRedDotDetector:
         monitor: _MonitorState,
         candidates: List[_FrameCandidate],
         now: float,
-        frame_id: int
-    ) -> None:
+        frame_id: int,
+        frame: Optional[DiamondFrame] = None,
+    ) -> bool:
+        observed = bool(candidates)
         for key, track in list(monitor.tracks.items()):
             if not track.confirmed and now - track.last_seen > PAIR_SECONDS:
                 if monitor.game_window is not None or not track.legacy_hits:
@@ -1510,6 +1542,7 @@ class MinimapRedDotDetector:
                     track.bright_evidence = None
                     track.bright_history.clear()
         unmatched_track_ids = set(monitor.tracks.keys())
+        matched = {}
 
         # 高分优先匹配，避免弱候选抢 track。
         candidates = sorted(candidates, key=lambda c: c.score, reverse=True)
@@ -1542,22 +1575,48 @@ class MinimapRedDotDetector:
                 unmatched_track_ids.discard(track.track_id)
 
             track.legacy_hits += int(candidate.legacy)
-            bright = candidate.bright
-            if bright is not None:
-                track.bright_history = [(ts, d) for ts, d in track.bright_history
-                                        if now - ts <= PAIR_SECONDS]
-                for _, earlier in track.bright_history:
-                    if bright.confirms(earlier):
-                        track.bright_evidence = ("local_pair" if bright.local and earlier.local
-                                                 else "bright_contraction")
-                        break
-                track.bright_history.append((now, bright))
+            matched[track.track_id] = candidate
 
-            core_required = monitor.region_mode == self.REGION_CORE_BBOX_IN and monitor.region is not None
+        # Advance each pending pair once per frame, even when only a small
+        # core remains. Secondary evidence must never create a new track.
+        def accepts(hit):
+            return self._candidate_in_monitor_region(self._bright_candidate(hit), monitor)
+
+        core_required = monitor.region_mode == self.REGION_CORE_BBOX_IN and monitor.region is not None
+        for track in monitor.tracks.values():
+            if track.confirmed:
+                continue
+            candidate = matched.get(track.track_id)
+            bright = candidate.bright if candidate else None
+            track.bright_history = [pair for pair in track.bright_history if not pair.expired(now)]
+            for pair in track.bright_history:
+                match = pair.advance(now, bright, frame, accepts)
+                if match is None:
+                    continue
+                track.bright_evidence = match.method
+                if match.hit is not bright:
+                    bright = match.hit
+                    track.update(self._bright_candidate(bright), now, frame_id)
+                    if bright.core is not None:
+                        track.core_bbox = bright.core
+                    observed = True
+                break
+            if candidate and candidate.bright is not None:
+                track.bright_history.append(DiamondPair(candidate.bright, now))
+            if candidate is None and bright is None:
+                continue
+            legacy = candidate is not None and candidate.legacy
             core_located = ((bright is not None and bright.core is not None)
-                            or (candidate.legacy and not candidate.has_outer_ring))
+                            or (legacy and not candidate.has_outer_ring))
+            # Legacy ring scoring must not bypass a pending nested flash.
+            pending_flash = any(pair.first.strong_flash for pair in track.bright_history)
             self._maybe_confirm_track(monitor, track, not core_required or core_located,
-                                      candidate.legacy)
+                                      legacy and not pending_flash)
+        return observed
+
+    @staticmethod
+    def _bright_candidate(hit):
+        return _FrameCandidate(hit.center, hit.bbox, hit.core, hit.score, False, hit, False)
 
     def _find_best_track(
         self,

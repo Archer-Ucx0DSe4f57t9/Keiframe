@@ -24,6 +24,7 @@ class TimerWindow(QMainWindow):
     # 定义信号，用于线程安全地激活各种快捷键
     memo_signal = pyqtSignal(str)
     countdown_hotkey_signal = pyqtSignal()
+    vermillion_wave_signal = pyqtSignal()
     map_switch_signal = pyqtSignal()      # 新增：地图切换信号
     lock_signal = pyqtSignal()            # 新增：锁定信号
     
@@ -78,6 +79,12 @@ class TimerWindow(QMainWindow):
 
     
     # === 线程安全的快捷键处理逻辑 ===
+
+    def process_vermillion_wave(self):
+        handler = getattr(self, "vermillion_handler", None)
+        if handler is not None:
+            handler.tick(manual=True)
+
     #1. 地图切换
     def handle_map_switch_hotkey(self):
         """供后台线程调用：仅发射信号"""

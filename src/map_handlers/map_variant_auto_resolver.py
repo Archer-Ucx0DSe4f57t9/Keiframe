@@ -1,7 +1,7 @@
 # src/map_handlers/map_variant_auto_resolver.py
 
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple, Set, Any
+from typing import Dict, Optional, Tuple, Set
 
 from src import game_state_service
 from src.game_readers.dialogue_portrait_detector import PortraitMonitor
@@ -21,28 +21,11 @@ Region = Tuple[int, int, int, int]
 class MapVariantRule:
     rule_id: str
 
-    # 当前地图只要在这个集合内，就允许这条规则工作
-    map_names: Tuple[str, ...]
-
-    # 游戏时间窗口，单位：秒
     start_second: int
     end_second: int
-
-    # red_dot_detector 使用现实时间作为 duration。
-    # 所以这里故意比游戏窗口长，实际结束仍由游戏时间控制。
-    monitor_duration_s: float
-
-    # 小地图局部坐标，不是全屏坐标
     region: Region
     region_mode: str
-
-    # 检测到红点时选择的地图
-    present_map: str
-    present_message: str
-
-    # 检测窗口结束仍没检测到红点时选择的地图
-    absent_map: str
-    absent_message: str
+    target_map: Optional[str] = None
 
     # detector 确认参数
     min_confirmed_frames: int = 2
@@ -52,6 +35,8 @@ class MapVariantRule:
 
 TEMPLE_RULE_ID = "temple_of_the_past_red_dot_branch"
 TEMPLE_MAPS = ("往日神庙-A", "往日神庙-B")
+VOID_MAPS = ("虚空撕裂-左", "虚空撕裂-右")
+VOID_PORTRAIT_LEAD = 2
 
 
 PORTRAIT_START = 188
@@ -145,61 +130,57 @@ def classify_temple_onset(low, high, race=None):
     return next((branch for start, end, branch in bands if start <= low <= high <= end), None)
 
 
-RULES: Tuple[MapVariantRule, ...] = (
-    MapVariantRule(
-        rule_id=TEMPLE_RULE_ID,
-        map_names=TEMPLE_MAPS,
+TEMPLE_RULE = MapVariantRule(
+    rule_id=TEMPLE_RULE_ID,
+    start_second=190,
+    end_second=205,
+    # 首波中心约 (47, 211)，外圈可以超出这个中心判定区域。
+    region=(35, 199, 59, 223),
+    region_mode=MinimapRedDotDetector.REGION_CENTER_IN,
+)
 
-        start_second=190,
-        end_second=205,
-        monitor_duration_s=float("inf"),  # ends on game time, including after a pause
-
-        # 首波中心约 (47, 211)，外圈可以超出这个中心判定区域。
-        region=(35, 199, 59, 223),
-        region_mode=MinimapRedDotDetector.REGION_CENTER_IN,
-
-        present_map="往日神庙-B",
-        present_message="首波红点时序匹配庙 B",
-
-        absent_map="往日神庙-A",
-        absent_message="首波红点时序匹配庙 A",
-    ),
-
+# 地图名与首波来向相反。沿用 264×259 小地图的右侧区域，左侧按水平镜像取区。
+VOID_RULES = (
     MapVariantRule(
         rule_id="void_trashing_red_dot_branch",
-        map_names=("虚空撕裂-左", "虚空撕裂-右"),
-
-        # 03:00 - 03:10
-        start_second=3 * 60,
-        end_second=3 * 60 + 10,
-        monitor_duration_s=20.0,
-
-        # 原全屏 1920x1080 坐标：
-        # 左上角 (183, 901)，尺寸 106x95
-        #
-        # detector 小地图基准：
-        # 小地图左上角 (27, 807)，尺寸 264x259
-        #
-        # 换算：
-        # x1 = 183 - 27 = 156
-        # y1 = 901 - 807 = 94
-        # x2 = 183 + 106 - 27 = 262
-        # y2 = 901 + 95 - 807 = 189
+        start_second=180,
+        end_second=190,
         region=(156, 94, 262, 189),
         region_mode=MinimapRedDotDetector.REGION_CORE_BBOX_IN,
-
-        present_map="虚空撕裂-左",
-        present_message="3分钟检测到指定区域红点，保持：虚空撕裂A",
-
-        absent_map="虚空撕裂-右",
-        absent_message="3分钟未检测到指定区域红点，切换：虚空撕裂B",
+        target_map=VOID_MAPS[0],
+    ),
+    MapVariantRule(
+        rule_id="void_thrashing_right",
+        start_second=240,
+        end_second=250,
+        region=(2, 94, 108, 189),
+        region_mode=MinimapRedDotDetector.REGION_CORE_BBOX_IN,
+        target_map=VOID_MAPS[1],
     ),
 )
 
 
+def void_portrait_run(samples, start, end):
+    """只统计窗口内新起框的连续游戏秒，排除前一段对话和缺测秒。"""
+    last = None
+    run = longest = 0
+    for sample in samples:
+        if not start <= sample.second <= end:
+            continue
+        if not sample.present:
+            run = 0
+        elif sample.event == "on":
+            run = 1
+        elif run and sample.second != last:
+            run = run + 1 if sample.second == last + 1 else 0
+        last = sample.second
+        longest = max(longest, run)
+    return longest
+
+
 class MapVariantAutoResolver:
     """
-    根据小地图红点和神庙对话头像自动选择地图分支。
+    根据小地图红点和对话头像框自动选择地图分支。
 
     只负责：
     1. 根据当前地图和游戏时间启动 monitor。
@@ -236,7 +217,6 @@ class MapVariantAutoResolver:
         self._temple_pending = None
         self.portrait = PortraitMonitor(game_state_service.state, PORTRAIT_START, PORTRAIT_END)
         self._closed = False
-        self.last_results: Dict[str, Dict[str, Any]] = {}
 
         self.resolved_rule_ids: Set[str] = set()
 
@@ -249,7 +229,6 @@ class MapVariantAutoResolver:
         """
         self.stop_all_monitors()
         self.monitor_ids.clear()
-        self.last_results.clear()
         self.resolved_rule_ids.clear()
         self.disabled_by_manual = False
         self.manual_disable_reason = None
@@ -280,22 +259,24 @@ class MapVariantAutoResolver:
 
     def map_changed(self, previous, current):
         if previous in TEMPLE_MAPS and current not in TEMPLE_MAPS:
-            self.portrait.reset()
-            self._stop_monitor_for_rule(TEMPLE_RULE_ID)
-            self._temple_pending = None
-            self.last_results.pop(TEMPLE_RULE_ID, None)
             self.resolved_rule_ids.discard(TEMPLE_RULE_ID)
-            self._hide_variant_message()
+        elif previous in VOID_MAPS and current not in VOID_MAPS:
+            self.resolved_rule_ids.difference_update(rule.rule_id for rule in VOID_RULES)
+        else:
+            return
+        self.stop_all_monitors()
+        self._hide_variant_message()
 
     def manual_map_activated(self, name):
         if name in TEMPLE_MAPS:
             self.disable_by_manual("temple_dropdown")
+        elif name in VOID_MAPS:
+            self.disable_by_manual("void_dropdown")
 
     def review_temple_race(self):
-        rule = self._find_rule(self._get_current_map_name())
-        if (self._temple_pending and rule and rule.rule_id == TEMPLE_RULE_ID
+        if (self._temple_pending and self._get_current_map_name() in TEMPLE_MAPS
                 and not self._closed and not self.disabled_by_manual and game_state_service.state.is_in_game):
-            return self._resolve_temple_evidence(rule, self._temple_pending)
+            return self._resolve_temple_evidence(TEMPLE_RULE, self._temple_pending)
         return False
 
     def update(self, current_seconds: int, is_in_game: bool) -> bool:
@@ -320,52 +301,20 @@ class MapVariantAutoResolver:
         if not current_map:
             return False
 
-        rule = self._find_rule(current_map)
-
-        if rule is None:
-            # 当前地图不是这类自动分支地图，清掉可能残留的 monitor
+        if current_map in VOID_MAPS:
+            return self._update_void(current_seconds)
+        if current_map not in TEMPLE_MAPS:
             self.stop_all_monitors()
             self._hide_variant_message()
             return False
 
-        if rule.rule_id in self.resolved_rule_ids:
+        if TEMPLE_RULE_ID in self.resolved_rule_ids:
             return False
-
-        if (rule.rule_id == TEMPLE_RULE_ID and PORTRAIT_START <= current_seconds <= PORTRAIT_END
-                and self._temple_pending is None):
-            self.portrait.start()
-
-        # 还没到窗口
-        if current_seconds < rule.start_second:
+        if PORTRAIT_START <= current_seconds <= PORTRAIT_END and self._temple_pending is None:
+            self.portrait.start_window(PORTRAIT_START, PORTRAIT_END)
+        if current_seconds < TEMPLE_RULE.start_second:
             return False
-
-        if rule.rule_id == TEMPLE_RULE_ID:
-            return self._update_temple(rule, current_seconds)
-
-        # 超过窗口太多但还没 monitor，说明错过了，不要强行判定
-        if current_seconds > rule.end_second and rule.rule_id not in self.monitor_ids:
-            self.logger.debug(
-                "[MapVariantAutoResolver] rule=%s skipped because window already passed",
-                rule.rule_id,
-            )
-            self.resolved_rule_ids.add(rule.rule_id)
-            return False
-
-        # 进入窗口后启动 monitor
-        if rule.rule_id not in self.monitor_ids:
-            self._start_monitor(rule)
-
-        # 先检查是否已经检测到红点。检测到红点可以提前确定。
-        switched = self._try_decide_present(rule)
-        if switched:
-            return True
-
-        # 窗口尚未结束，继续观察
-        if current_seconds <= rule.end_second:
-            return False
-
-        # 窗口结束后仍没有红点，才判断 absent。
-        return self._decide_after_window_end(rule)
+        return self._update_temple(TEMPLE_RULE, current_seconds)
 
     def stop_all_monitors(self) -> None:
         self.portrait.reset()
@@ -387,12 +336,6 @@ class MapVariantAutoResolver:
 
         self.monitor_ids.clear()
 
-    def _find_rule(self, current_map: str) -> Optional[MapVariantRule]:
-        for rule in RULES:
-            if current_map in rule.map_names:
-                return rule
-        return None
-
     def _get_current_map_name(self) -> Optional[str]:
         # 优先用 UI 当前值，因为自动切图最终也是 combo_box 驱动
         try:
@@ -406,18 +349,15 @@ class MapVariantAutoResolver:
         return game_state_service.state.current_selected_map
 
     def _start_monitor(self, rule: MapVariantRule) -> None:
-        options = {}
-        if rule.rule_id == TEMPLE_RULE_ID:
-            options = dict(game_window=(rule.start_second, rule.end_second),
-                           local_patch=(15, 180, 80, 244))
         monitor_id = red_dot_detector.start_monitor(
-            duration_s=rule.monitor_duration_s,
+            duration_s=float("inf"),  # 游戏暂停不消耗窗口
+            game_window=(rule.start_second, rule.end_second),
+            local_patch=(15, 180, 80, 244) if rule.rule_id == TEMPLE_RULE_ID else None,
             region=rule.region,
             region_mode=rule.region_mode,
             min_confirmed_frames=rule.min_confirmed_frames,
             min_score=rule.min_score,
             high_score=rule.high_score,
-            **options,
         )
 
         self.monitor_ids[rule.rule_id] = monitor_id
@@ -531,122 +471,53 @@ class MapVariantAutoResolver:
         self._show_variant_message(f"神庙{decision}匹配庙 {choice}")
         return switched
 
-    def _get_result(self, rule: MapVariantRule) -> Optional[Dict[str, Any]]:
-        monitor_id = self.monitor_ids.get(rule.rule_id)
-        if not monitor_id:
-            return None
+    def _update_void(self, current_seconds):
+        # 若主线程跨窗口跳秒，先结算上一窗口，再在同一轮开启下一窗口。
+        for rule in VOID_RULES:
+            if rule.rule_id in self.resolved_rule_ids:
+                continue
+            warmup = rule.start_second - VOID_PORTRAIT_LEAD
+            if current_seconds < warmup:
+                return False
+            ended = current_seconds > rule.end_second
+            if rule.rule_id not in self.monitor_ids:
+                if ended:
+                    self.resolved_rule_ids.add(rule.rule_id)
+                    continue
+                self.portrait.start_window(warmup, rule.end_second)
+                self._start_monitor(rule)
+            if current_seconds < rule.start_second:
+                return False
 
-        result = red_dot_detector.get_result(monitor_id)
+            if ended:
+                self.portrait.stop()
+            result = red_dot_detector.get_result(self.monitor_ids[rule.rule_id])
+            dots = result.get("detections", ())
+            samples, unavailable = self.portrait.snapshot()
+            run = 0 if unavailable else void_portrait_run(samples, rule.start_second, rule.end_second)
+            # 双证据可提前确定。头像不可用时只需红点，否则等到窗口结束再用单项。
+            if not ended and not (dots and (run or unavailable)):
+                return False
 
-        if result.get("valid"):
-            self.last_results[rule.rule_id] = result
-        else:
-            self.logger.debug(
-                "[MapVariantAutoResolver] invalid detector result: "
-                "rule=%s reason=%s result=%s",
-                rule.rule_id,
-                result.get("reason"),
-                result,
+            self._stop_monitor_for_rule(rule.rule_id)
+            self.portrait.reset()
+            self.resolved_rule_ids.add(rule.rule_id)
+            self.logger.info(
+                "虚空撕裂 window=%s-%s target=%s dot=%s portrait_run=%s unavailable=%s frames=%s",
+                rule.start_second, rule.end_second, rule.target_map, dots[0] if dots else None,
+                run, unavailable, result.get("frame_updates", 0),
             )
+            if not dots and run < MIN_PRESENT_SECONDS:
+                if rule is VOID_RULES[-1]:
+                    self._show_variant_message(f"虚空撕裂首波证据不足，暂用{self._get_current_map_name()}")
+                continue
 
-        return result
-
-    def _try_decide_present(self, rule: MapVariantRule) -> bool:
-        result = self._get_result(rule)
-        if not result:
-            return False
-
-        if result.get("valid") and result.get("count", 0) > 0:
-            return self._apply_decision(
-                rule=rule,
-                target_map=rule.present_map,
-                message=rule.present_message,
-                decision="red_dot_present",
-                result=result,
-            )
-
+            self.resolved_rule_ids.update(item.rule_id for item in VOID_RULES)
+            evidence = "红点和头像框" if dots and run else "红点" if dots else "头像框"
+            switched = self._switch_map(rule.target_map)
+            self._show_variant_message(f"首波{evidence}匹配{rule.target_map}")
+            return switched
         return False
-
-    def _decide_after_window_end(self, rule: MapVariantRule) -> bool:
-        result = self._get_result(rule)
-
-        # 如果当前这一秒无效，但窗口内曾经有过有效结果，用最后一次有效结果判断。
-        if not result or not result.get("valid"):
-            result = self.last_results.get(rule.rule_id)
-
-        if result and result.get("valid"):
-            if result.get("count", 0) > 0:
-                return self._apply_decision(
-                    rule=rule,
-                    target_map=rule.present_map,
-                    message=rule.present_message,
-                    decision="red_dot_present_after_window",
-                    result=result,
-                )
-
-            return self._apply_decision(
-                rule=rule,
-                target_map=rule.absent_map,
-                message=rule.absent_message,
-                decision="red_dot_absent",
-                result=result,
-            )
-
-        # 整个窗口都没有有效截图，不要切图。
-        self._finish_rule_without_switch(
-            rule=rule,
-            reason="no_valid_detector_result",
-            result=result,
-        )
-        return False
-
-    def _apply_decision(
-        self,
-        rule: MapVariantRule,
-        target_map: str,
-        message: str,
-        decision: str,
-        result: Optional[Dict[str, Any]],
-    ) -> bool:
-        self.resolved_rule_ids.add(rule.rule_id)
-        self._stop_monitor_for_rule(rule.rule_id)
-
-        self.logger.info(
-            "[MapVariantAutoResolver] decision=%s rule=%s target=%s "
-            "count=%s current_count=%s detections=%s",
-            decision,
-            rule.rule_id,
-            target_map,
-            result.get("count") if result else None,
-            result.get("current_count") if result else None,
-            result.get("detections") if result else None,
-        )
-
-        switched = self._switch_map(target_map)
-        self._show_variant_message(message)
-
-        return switched
-
-    def _finish_rule_without_switch(
-        self,
-        rule: MapVariantRule,
-        reason: str,
-        result: Optional[Dict[str, Any]],
-    ) -> None:
-        self.resolved_rule_ids.add(rule.rule_id)
-        self._stop_monitor_for_rule(rule.rule_id)
-
-        self.logger.debug(
-            "[MapVariantAutoResolver] rule finished without switch: "
-            "rule=%s reason=%s result=%s",
-            rule.rule_id,
-            reason,
-            result,
-        )
-
-        # 这里不强制 message_presenter 提示，因为没有得出选择结果。
-        # 如果你希望玩家知道失败，也可以打开下面这行：
-        # self._present_message("自动分支判断失败，保留当前地图配置")
 
     def _stop_monitor_for_rule(self, rule_id: str) -> None:
         monitor_id = self.monitor_ids.pop(rule_id, None)

@@ -166,6 +166,7 @@ class ArtifactNotifier:
     ARTIFACT_IDLE_TOLERANCE = 30
     ARTIFACT_READY_TOLERANCE = 38
     ARTIFACT_READY_RATIO_THRESHOLD = 0.20
+    ARTIFACT_IDLE_SCORE_THRESHOLD = -0.20
 
 
 
@@ -227,6 +228,7 @@ class ArtifactNotifier:
         self.alert_enabled = config.ARTIFACT_ALERT_ENABLED
         self._state = self.STATE_VALIDATING if self.alert_enabled else self.STATE_DISABLED
         self._last_checked_second = -1
+        self._idle_candidate_second = None
         self._cooldown_start_time = None
         self._idle_seen_count = 0
         self._last_ready_notify_second = None
@@ -434,6 +436,8 @@ class ArtifactNotifier:
         self._hide_message()
 
         self._state = self.STATE_FORCE_RECOVERY
+        self._idle_candidate_second = None
+        self._timed_anchor_ready_confirmed = False
         self._force_recovery_start_second = current_second
         
         effective_ready_state = self._get_effective_ready_state(current_second, is_idle)
@@ -569,10 +573,12 @@ class ArtifactNotifier:
         self._last_checked_second = current_second
 
         if not is_game_active():
+            self._idle_candidate_second = None
             return
 
         color_rgb = self._get_current_sample_color()
         if color_rgb is None:
+            self._idle_candidate_second = None
             return
 
         is_idle = self._is_idle_color(color_rgb)
@@ -589,6 +595,8 @@ class ArtifactNotifier:
         hero_gate_ok = True
         if need_hero_gate:
             hero_gate_ok = self._can_judge_idle_transitions(current_second)
+            if not hero_gate_ok:
+                self._idle_candidate_second = None
         
         if self._force_recovery_requested:
             self._start_force_recovery(current_second, is_idle)
@@ -655,6 +663,11 @@ class ArtifactNotifier:
                 self._last_is_idle = is_idle
                 return
 
+            if self._timed_anchor_ready_confirmed:
+                self._check_timed_idle_anchor(current_second)
+                self._last_is_idle = is_idle
+                return
+
             if detection_mode == "ready":
                 if self._should_skip_ready_region_recognition(current_second):
                     is_ready = False
@@ -667,11 +680,7 @@ class ArtifactNotifier:
                 is_ready=is_ready
             )
 
-            self._update_idle_transition_tracking(
-                current_second=current_second,
-                effective_ready_state=effective_ready_state,
-                is_idle=is_idle
-            )
+            self._track_timed_ready(current_second, effective_ready_state)
 
             self.logger.debug(
                 f"[定时监控] current_second={current_second}, mode={detection_mode}, "
@@ -771,11 +780,7 @@ class ArtifactNotifier:
                 self._last_effective_ready_state = False
 
                 # 直接把当前这一秒交给定时锚点逻辑处理
-                self._update_idle_transition_tracking(
-                    current_second=current_second,
-                    effective_ready_state=effective_ready_state,
-                    is_idle=is_idle
-                )
+                self._track_timed_ready(current_second, effective_ready_state)
                 self._last_is_idle = is_idle
                 return
 
@@ -838,7 +843,8 @@ class ArtifactNotifier:
             self._last_is_idle = is_idle
             return
 
-        if not is_idle:
+        idle_start = self._confirmed_idle_start(current_second)
+        if idle_start is None:
             self._last_is_idle = is_idle
             return
 
@@ -850,11 +856,11 @@ class ArtifactNotifier:
         self._timed_ready_alert_start_second = None
 
         if self._is_timed_trigger_mode_enabled():
-            self._idle_anchor_second = current_second
+            self._idle_anchor_second = idle_start
             self._state = self.STATE_TIMED_WAITING
             self.logger.debug(f"{current_second}:图像触发的神器提示已回到 idle，切入定时模式等待下一轮。")
         else:
-            self._cooldown_start_time = current_second
+            self._cooldown_start_time = idle_start
             self._state = self.STATE_COOLDOWN
             self._idle_anchor_second = None
             self.logger.debug(
@@ -926,9 +932,10 @@ class ArtifactNotifier:
             self._last_is_idle = is_idle
             return
 
-        if is_idle:
+        idle_start = self._confirmed_idle_start(current_second)
+        if idle_start is not None:
             self._hide_message()
-            self._idle_anchor_second = current_second
+            self._idle_anchor_second = idle_start
             self._state = self.STATE_TIMED_WAITING
             self._timed_ready_seen_effective_ready = False
             self._timed_ready_alert_start_second = None
@@ -966,6 +973,14 @@ class ArtifactNotifier:
             self._last_is_idle = is_idle
             return
 
+        if self._force_recovery_waiting_for_idle_first:
+            if self._confirmed_idle_start(current_second) is not None:
+                self._force_recovery_waiting_for_idle_first = False
+                self._last_effective_ready_state = False
+                self.logger.debug("保底模式：当前已重新回到 idle，开始等待下一次有效就绪态。")
+            self._last_is_idle = is_idle
+            return
+
         if detection_mode == "ready":
             if self._should_skip_ready_region_recognition(current_second):
                 is_ready = False
@@ -977,17 +992,6 @@ class ArtifactNotifier:
             is_idle=is_idle,
             is_ready=is_ready
         )
-
-        if self._force_recovery_waiting_for_idle_first:
-            if is_idle:
-                self._force_recovery_waiting_for_idle_first = False
-                self._last_is_idle = True
-                self._last_effective_ready_state = False
-                self.logger.debug("保底模式：当前已重新回到 idle，开始等待下一次有效就绪态。")
-            else:
-                self._last_effective_ready_state = effective_ready_state
-                self._last_is_idle = is_idle
-            return
 
         if self._last_effective_ready_state is None:
             self._last_effective_ready_state = effective_ready_state
@@ -1018,6 +1022,7 @@ class ArtifactNotifier:
         self._last_ready_notify_second = current_second
         self._last_trigger_source = trigger_source
         self._state = self.STATE_READY_DETECTED
+        self._idle_candidate_second = None
         self._timed_countdown_last_remaining = None
 
         if trigger_source == "timed":
@@ -1287,16 +1292,21 @@ class ArtifactNotifier:
         self._timed_last_effective_ready_second = current_second
 
 
-    def _update_idle_transition_tracking(self, current_second, effective_ready_state, is_idle):
-        """
-        定时模式的锚点记录逻辑。
+    def _confirmed_idle_start(self, current_second):
+        """仅用于已就绪后的消失确认。连续两秒区域空闲，返回首秒。"""
+        score = self._ready_region_hit_ratio()
+        if score is None or score > self.ARTIFACT_IDLE_SCORE_THRESHOLD:
+            self._idle_candidate_second = None
+            return None
 
-        新规则：
-        1. 先等连续 N 秒有效就绪态，确认本轮神器真的出现过；
-        2. 确认后，再等它回到 idle；
-        3. 回到 idle 的那一秒才记录 idle_anchor_second；
-        4. 避免单帧 not_idle 误判导致定时整体提前。
-        """
+        if self._idle_candidate_second == current_second - 1:
+            self._idle_candidate_second = None
+            return current_second - 1
+
+        self._idle_candidate_second = current_second
+        return None
+
+    def _track_timed_ready(self, current_second, effective_ready_state):
         required_seconds = max(1, int(self.ARTIFACT_NOT_IDLE_TRIGGER_SECONDS))
 
         self._update_timed_effective_ready_streak(
@@ -1304,17 +1314,17 @@ class ArtifactNotifier:
             effective_ready_state=effective_ready_state
         )
 
-        if not self._timed_anchor_ready_confirmed:
-            if self._timed_effective_ready_streak >= required_seconds:
-                self._timed_anchor_ready_confirmed = True
-                self.logger.debug(
-                    f"定时模式：已确认有效就绪态连续 {required_seconds} 秒，等待回到 idle 后记录锚点。"
-                )
-            return
+        if self._timed_effective_ready_streak >= required_seconds:
+            self._timed_anchor_ready_confirmed = True
+            self._idle_candidate_second = None
+            self.logger.debug(
+                f"定时模式：已确认有效就绪态连续 {required_seconds} 秒，等待回到 idle 后记录锚点。"
+            )
 
-        # 已确认本轮 ready，之后只有回到 idle 才记录锚点
-        if is_idle:
-            self._idle_anchor_second = current_second
+    def _check_timed_idle_anchor(self, current_second):
+        idle_start = self._confirmed_idle_start(current_second)
+        if idle_start is not None:
+            self._idle_anchor_second = idle_start
             self._state = self.STATE_TIMED_WAITING
             self._timed_countdown_last_remaining = None
 

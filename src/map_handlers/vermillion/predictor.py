@@ -58,6 +58,7 @@ class VermillionWavePredictor:
         self._fourth: SpawnCandidate | None = None
         self._before_fourth = Ledger()
         self._now = -1.0
+        self._manual_until = -1.0
         self._revision = 0
 
     def advance(self, game_second: float,
@@ -73,7 +74,8 @@ class VermillionWavePredictor:
         changed = game_second != self._now
         self._now = game_second
         for event in batch:
-            if event.observation_id in self._seen or not event.coverage_valid:
+            if (event.observation_id in self._seen or not event.coverage_valid
+                    or event.first_seen <= self._manual_until):
                 continue
             self._seen.add(event.observation_id)
             self._pending.append(event)
@@ -82,6 +84,40 @@ class VermillionWavePredictor:
             self._pending.sort(key=lambda obs: (obs.first_seen, obs.observation_id))
             self._resolve()
             self._revision += 1
+        return self._snapshot()
+
+    def confirm_manual(self) -> WaveSnapshot:
+        """Confirm the open wave after draining automatic evidence for this tick."""
+        snap = self._snapshot()
+        wave = snap.next_wave
+        now = self._now
+        # A wave killed on spawn can precede the HUD marker by several seconds.
+        earliest = BASE[wave] - HALF if 3 <= wave <= 8 else self._timing.visible_limits(wave)[0]
+        last = self._rows[-1].first_seen if self._rows else None
+        if (now < earliest or now > snap.confirm_deadline
+                or (last is not None and now - last <= CONFIRM_GRACE)):
+            return snap
+
+        # Key timing is approximate. Don't calibrate HUD latency from a keypress.
+        if 3 <= wave <= 8:
+            relative = now - BASE[wave]
+            delay = snap.confirm_deadline - BASE[wave] - HALF
+            offsets = ((max(-HALF, relative - delay), min(HALF, relative)),)
+            if not propagate(self._ledger.possible, offsets, wave):
+                offsets = FULL_VARIANCE
+            plan = now - self._timing.ground
+            self._ledger = self._ledger.record(wave, offsets, plan - BASE[wave])
+            if wave == 8:
+                self._timing.anchor_eighth(
+                    (BASE[8] + offsets[0][0], BASE[8] + offsets[-1][1]), plan)
+        elif wave >= 9:
+            self._timing.anchor_overtime(wave, now)
+
+        self._fourth = None
+        self._pending.clear()
+        self._manual_until = now + CONFIRM_GRACE
+        self._rows.append(WaveRow(wave, WaveStatus.CONFIRMED, now, (f"manual:{wave}",)))
+        self._revision += 1
         return self._snapshot()
 
     def _offsets(self, wave: int, event: SpawnCandidate) -> Ranges:

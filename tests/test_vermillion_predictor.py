@@ -16,6 +16,19 @@ class PredictorTests(unittest.TestCase):
     def setUp(self):
         self.p = VermillionWavePredictor()
 
+    def test_manual_waves_keep_hud_calibration_and_reach_overtime(self):
+        for wave, second in enumerate((210, 360, 450, 780, 950, 1040, 1290, 1520, 1643), 1):
+            self.p.advance(second)
+            snap = self.p.confirm_manual()
+            self.assertEqual(snap.next_wave, wave + 1)
+            self.assertEqual(snap.rows[-1].first_seen, second)
+            self.assertEqual(snap.rows[-1].status, WaveStatus.CONFIRMED)
+            self.assertEqual(snap.ground_delay, 3.3)
+            self.assertEqual(self.p.confirm_manual(), snap)
+        self.assertAlmostEqual(snap.expected_at, 1763)
+        self.p.reset()
+        self.assertEqual(self.p.advance(213, [marker(213)]).next_wave, 2)
+
     def test_observation_preserves_first_sighting_and_rejects_gaps(self):
         event = PingObservation(
             "match", 7, PingKind.APPEARED, 55555.3, track_id="t",

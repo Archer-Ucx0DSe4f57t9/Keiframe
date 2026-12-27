@@ -161,6 +161,7 @@ class AppRuntime:
             window.process_countdown_hotkey_logic
         )
         window.map_switch_signal.connect(window.process_map_switch_logic)
+        window.vermillion_wave_signal.connect(window.process_vermillion_wave)
         window.lock_signal.connect(window.process_lock_logic)
 
         window.countdown_manager = CountdownManager(

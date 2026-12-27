@@ -168,6 +168,13 @@ class PortraitMonitor:
         self._closed = False
         self.reset()
 
+    def start_window(self, start_second, end_second):
+        """Reuse loaded templates, but never carry dialogue state across windows."""
+        if (start_second, end_second) != (self.start_second, self.end_second):
+            self.reset()
+            self.start_second, self.end_second = start_second, end_second
+        self.start()
+
     def start(self):
         if self._thread or self._closed or self.state.app_closing:
             return

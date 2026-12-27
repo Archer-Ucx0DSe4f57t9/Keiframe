@@ -31,6 +31,65 @@ def flash(radius, center=(220, 137), core="diamond"):
 
 
 class FlashTests(unittest.TestCase):
+    def test_support_requires_expanded_flash_and_real_contraction(self):
+        center = (249, 222)
+        big = flash(20, center)
+        blank = np.zeros_like(big)
+        dot = blank.copy()
+        cv2.circle(dot, center, 3, (0, 0, 255), -1)
+        fused = dot.copy()
+        for r in (12, 11, 8):
+            tips = np.array([(r, 0), (0, r), (-r, 0), (0, -r)], np.int32)
+            cv2.polylines(fused, [tips + center], True, (0, 0, 255), 1)
+        cv2.line(fused, center, (249, 234), (0, 0, 255), 1)
+        circle = dot.copy()
+        cv2.circle(circle, center, 12, (0, 0, 255), 2)
+        self.assertFalse(PingShapes(SpawnFilter()).analyze(fused)[1])
+        for images, expected in [
+                ([big, fused], "fused"), ([big, dot, dot], "compact_pair"),
+                ([fused, dot, dot], None), ([big, dot], None),
+                ([big, dot, blank, dot], None), ([big, circle, circle], None),
+                ([big, None, fused, dot, dot], None),
+                ([big, big, big], None)]:
+            with self.subTest(expected=expected, frames=len(images)):
+                stream = PingStream("flash")
+                hits = [e for i, image in enumerate([blank] + images)
+                        for e in stream.process_frame(image, i / 8, 210 + i)
+                        if e.kind == PingKind.APPEARED]
+                self.assertEqual(len(hits), int(expected is not None))
+                if not any(image is None for image in images):
+                    self.check_window(images, hits)
+                if expected:
+                    self.assertIn(expected, hits[0].evidence)
+                    self.assertEqual(hits[0].first_game_second, 211)
+
+    def check_window(self, images, hits):
+        detector = MinimapRedDotDetector()
+        with patch.object(detector, "start_worker"), patch("time.perf_counter", return_value=1):
+            key = detector.start_monitor(float("inf"), (220, 195, 264, 255), "center_in")
+        for i, image in enumerate(images, 1):
+            detector._process_minimap(image[:, :264], 2 + i / 8, i, 210 + i)
+        detections = detector.get_result(key)["detections"]
+        self.assertEqual([dot["confirmed_at"] - 2 for dot in detections],
+                         [event.captured_at for event in hits])
+        for dot in detections:
+            self.assertEqual(dot["confirmed_by"], "bright_contraction")
+
+    def test_extended_pair_needs_strong_start_and_continuous_coverage(self):
+        center = (249, 222)
+        big, small = flash(20, center), flash(15, center)
+        for times, expected in [([0.5, 0.975], True), ([0.5, 1.125], False), ([0.975], False)]:
+            stream = PingStream("flash")
+            stream.process_frame(np.zeros_like(big), 0, 210)
+            stream.process_frame(big, 0.1, 210)
+            for at in times[:-1]:
+                stream.process_frame(big, at, 210)
+            hits = [e for e in stream.process_frame(small, times[-1], 211)
+                    if e.kind == PingKind.APPEARED]
+            self.assertEqual(len(hits), int(expected), times)
+            if expected:
+                self.assertIn("delayed", hits[0].evidence)
+
     def test_measured_core_containment_during_contraction(self):
         detector = MinimapRedDotDetector()
         with patch.object(detector, "start_worker"), patch("time.perf_counter", return_value=1):

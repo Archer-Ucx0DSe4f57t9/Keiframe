@@ -6,7 +6,7 @@ import copy
 import re
 import tempfile
 
-from PyQt5 import QtCore
+from PyQt5 import QtCore, sip
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
     QLabel, QLineEdit, QSpinBox, QDoubleSpinBox,
@@ -359,6 +359,7 @@ class SettingsWindow(QDialog):
         builder.create_interface_tab(self)
         builder.create_auto_alert_tab(self)
         self.layout_editor = AlertLayoutEditor(self)
+        self.finished.connect(self.layout_editor.shutdown)
         self.tabs.addTab(self.layout_editor, "提醒布局")
         builder.create_map_settings_tab(self)
         builder.create_mutation_settings_tab(self)
@@ -397,15 +398,22 @@ class SettingsWindow(QDialog):
         self._clamp_position_to_available_screen()
         QtCore.QTimer.singleShot(0, self._finish_initial_show_layout)
 
+    def _session_ended(self):
+        return sip.isdeleted(self) or (
+            self.layout_editor is not None and self.layout_editor.closing
+        )
+
     def _finish_initial_show_layout(self):
         """首次显示后只做一次延迟布局刷新，避免同步重绘顶层窗口。"""
+        if self._session_ended():
+            return
         self._refresh_current_tab_layout()
         self._clamp_position_to_available_screen()
         self._log_settings_open_geometry()
 
     def _refresh_current_tab_layout(self):
         """刷新当前页签布局，保证首次打开时表格和滚动区域正确显示。"""
-        if not hasattr(self, "tabs") or self.tabs is None:
+        if self._session_ended() or not hasattr(self, "tabs") or self.tabs is None:
             return
 
         current = self.tabs.currentWidget()
@@ -805,6 +813,8 @@ class SettingsWindow(QDialog):
 
     def on_save(self):
         """保存配置：修复了数据分流顺序以及窗口驻留逻辑"""
+        if self._session_ended():
+            return
         if self.focusWidget():
             self.focusWidget().clearFocus()
 
@@ -825,7 +835,7 @@ class SettingsWindow(QDialog):
             QMessageBox.No
         )
 
-        if reply == QMessageBox.Yes:
+        if reply == QMessageBox.Yes and not self._session_ended():
             keywords = None
             if 'MAP_SEARCH_KEYWORDS' in new_values:
                 keywords = new_values.pop('MAP_SEARCH_KEYWORDS')
@@ -837,6 +847,8 @@ class SettingsWindow(QDialog):
                 for k, v in new_values.items():
                     setattr(config, k, v)
                 QMessageBox.information(self, "保存成功", msg)
+                if self._session_ended():
+                    return
                 self.settings_saved.emit(new_values)
                 self.accept()
             else:

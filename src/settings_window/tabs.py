@@ -7,6 +7,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
                              QFormLayout, QScrollArea, QDialog, QComboBox, QGroupBox,
                              QTableWidget, QTableWidgetItem, QHeaderView)
 from src import config
+from src.settings_window.dpi_scaling import scale_px
 from src.settings_window.excel_dialogs import CONFIG_LABELS
 from src.settings_window.widgets import ColorInput, ThemedSpinBox, ThemedDoubleSpinBox
     # --- TABS ---
@@ -448,6 +449,27 @@ class SettingsTabsBuilder:
         ])
         layout.addRow(gb_layout)
 
+        duration_label = QLabel("显示时长:")
+        SettingsTabsBuilder._add_compact_row(parent, layout, "熔火危机波次区间:", [
+            ("持续提示:", 'VERMILLION_WAIT_PERSISTENT', 'switch', {}),
+            (duration_label, 'VERMILLION_WAIT_SECONDS', 'spin', {}),
+        ])
+        persistent = parent.widgets['VERMILLION_WAIT_PERSISTENT']['widget']
+        duration = parent.widgets['VERMILLION_WAIT_SECONDS']['widget']
+        duration.setSuffix(" 秒")
+        duration.setMinimumWidth(scale_px(88, getattr(parent, "_dpi_scale", 1.0)))
+
+        def update_duration_mode(enabled):
+            duration_label.setText("发现后显示:" if enabled else "等待时显示:")
+            duration.setMinimum(0 if enabled else 1)
+            hint = ("持续提示到本波确认，随后显示「已发现第 N 波」。设为 0 秒则立即收起。"
+                    if enabled else "进入波次区间后仅提示指定的游戏秒数。确认本波或超时后立即收起。")
+            duration.setToolTip(hint)
+            persistent.setToolTip(hint)
+
+        persistent.toggled.connect(update_duration_mode)
+        update_duration_mode(persistent.isChecked())
+
         # 3. 搜索关键词
         parent.add_row(layout, "地图搜索别名映射:", 'MAP_SEARCH_KEYWORDS', 'dict')
 
@@ -509,6 +531,7 @@ class SettingsTabsBuilder:
         parent.add_row(layout, "笔记开关显示:", 'MEMO_TOGGLE_SHORTCUT', 'hotkey')
         parent.add_row(layout, "自定义倒计时菜单:", 'COUNTDOWN_SHORTCUT', 'hotkey')
         parent.add_row(layout, "神器检测重置:", 'ARTIFACT_FORCE_RECOVERY_SHORTCUT', 'hotkey')
+        parent.add_row(layout, "熔火危机补记进攻波:", 'VERMILLION_WAVE_SHORTCUT', 'hotkey')
         tab.setLayout(layout)
         parent.tabs.addTab(tab, "快捷键")
 
@@ -628,8 +651,9 @@ class SettingsTabsBuilder:
         h_layout.setSpacing(12)
 
         for label, key, w_type, kwargs in items:
-            h_layout.addWidget(QLabel(label))
-            widget = SettingsTabsBuilder._create_widget_only(parent, key, w_type, label, **kwargs)
+            caption = label if isinstance(label, QLabel) else QLabel(label)
+            h_layout.addWidget(caption)
+            widget = SettingsTabsBuilder._create_widget_only(parent, key, w_type, caption.text(), **kwargs)
             if widget:
                 h_layout.addWidget(widget)
 

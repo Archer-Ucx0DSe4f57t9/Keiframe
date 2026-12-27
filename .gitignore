@@ -53,8 +53,10 @@ settings.json
 !/tests/dialogue box avatar recognition/*.py
 !/tests/dialogue box avatar recognition/portrait_templates.npz
 !/tests/test_temple_variant.py
+!/tests/test_void_thrashing_variant.py
 !/tests/test_commander_picker.py
 !/tests/test_artifact_alert_settings.py
+!/tests/test_artifact_disappearance.py
 !/tests/test_alert_layout_*.py
 !/tests/test_enemy_composition_notifier.py
 !/tests/test_vermillion_*.py

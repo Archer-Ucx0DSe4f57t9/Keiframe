@@ -10,6 +10,10 @@ from src.game_readers.enemy_composition_unit_advisor import (
 )
 
 
+# Optional full description for events whose table cell uses a compact label.
+EVENT_ALERT_ROLE = Qt.UserRole + 1
+
+
 class MapEventManager:
     def __init__(self, table_area, toast_manager, logger, advisor=None):
         """
@@ -159,9 +163,14 @@ class MapEventManager:
                         event_id = f"map_event_{row}"  # 使用行号作为唯一ID
 
                         if time_diff > 0 and time_diff <= config.MAP_ALERT_SECONDS:
+                            description = event_item.data(EVENT_ALERT_ROLE)
+                            headline = (
+                                f"{description}｜{time_diff:02d}秒后 {time_item.text()}"
+                                if description else
+                                f"{time_diff:02d}秒后{time_item.text()}\t{event_item.text()}"
+                            )
                             toast_message = (
-                                f'{time_diff:0>2}秒后'
-                                + f"{time_item.text()}\t{event_item.text()}"
+                                headline
                                 + (f"\t{army_item.text()}" if army_item else "")
                                 + (f"风暴: \t{hero_item.text()}" if is_heroes_from_the_storm_active and len(hero_item.text())>0 else "")
                             )

@@ -90,6 +90,23 @@ def init_global_hotkeys(window):
         
         if force_recovery_key:
             keyboard.add_hotkey(force_recovery_key, safe_force_recovery)
+
+        wave_key = config.VERMILLION_WAVE_SHORTCUT.replace(' ', '').lower()
+        if wave_key:
+            wave_held = False
+
+            def record_wave():
+                nonlocal wave_held
+                if not wave_held:
+                    wave_held = True
+                    safe_emit('vermillion_wave_signal')
+
+            def release_wave(_event):
+                nonlocal wave_held
+                wave_held = False
+
+            keyboard.on_release_key(wave_key.split('+')[-1], release_wave)
+            keyboard.add_hotkey(wave_key, record_wave)
             
         # 记录成功
         try:

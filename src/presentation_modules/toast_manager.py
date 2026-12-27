@@ -276,6 +276,10 @@ class ToastManager:
     def has_alert(self, event_id):
         return event_id in self.map_alerts
 
+    def is_alert_visible(self, event_id):
+        alert = self.map_alerts.get(event_id)
+        return alert is not None and self._alert_is_visible(alert)
+
     def clear_all_alerts(self):
         self.logger.debug("正在清除所有屏幕提示 (toasts)...")
         # 使用 list() 来创建一个字典值的副本进行迭代，

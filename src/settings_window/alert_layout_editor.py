@@ -1,6 +1,7 @@
 """Shared draft for the preview and the temporary SC2 editing surface."""
 from copy import deepcopy
 
+from PyQt5 import sip
 from PyQt5.QtCore import Qt, QRectF, pyqtSignal
 from PyQt5.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
@@ -67,7 +68,16 @@ class LayoutCanvas(QWidget):
     def rule(self):
         return layout.rule_for(self.draft, self.legacy, self.group)
 
+    def release_images(self):
+        # The live canvas borrows the preview's sample mapping.
+        self.samples = {}
+        self.background = None
+        self.drag = None
+        self.handles.clear()
+
     def reflow(self):
+        if not self.samples:
+            return
         self.handles.clear()
         rows = []
         seen = set()
@@ -99,7 +109,7 @@ class LayoutCanvas(QWidget):
 
     def set_follow(self, enabled):
         source = self.source
-        if source not in layout.FOLLOW:
+        if not self.samples or source not in layout.FOLLOW:
             return
         positions = self.draft["positions"]
         if not enabled and source not in positions:
@@ -122,6 +132,8 @@ class LayoutCanvas(QWidget):
         return round((pos.x()-left)/scale), round((pos.y()-top)/scale)
 
     def paintEvent(self, event):
+        if not self.samples:
+            return
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         p.fillRect(self.rect(), QColor(0, 0, 0, 32) if self.live else QColor("#0c1017"))
@@ -239,7 +251,7 @@ class AlertLayoutEditor(QWidget):
         self.original = deepcopy(settings.current_config.get("ALERT_LAYOUT", {}))
         self.legacy = layout.legacy_positions(settings.current_config)
         self.initial = layout.normalize(self.original)
-        self._label = OutlinedLabel()
+        self._label = OutlinedLabel(parent=self)
         self._label.hide()
         self._label.setOutlineWidth(2)
         self.canvas = LayoutCanvas(deepcopy(self.initial), self.legacy, self.samples())
@@ -352,6 +364,8 @@ class AlertLayoutEditor(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self.closing:
+            return
         self.canvas.samples = self.samples()
         was_frame = self.resolution.currentData() == "frame"
         first = not self._opened
@@ -369,6 +383,8 @@ class AlertLayoutEditor(QWidget):
         self.change_size()
 
     def change_size(self):
+        if self.closing:
+            return
         choice = self.resolution.currentData()
         if choice == "frame" and self.frame:
             self.canvas.background, self.canvas.screen_size = self.frame
@@ -378,6 +394,8 @@ class AlertLayoutEditor(QWidget):
         self.canvas.reflow()
 
     def open_group(self, source):
+        if self.closing:
+            return
         self.settings.tabs.setCurrentWidget(self)
         self.canvas.source = source
         self.canvas.reflow()
@@ -392,6 +410,8 @@ class AlertLayoutEditor(QWidget):
         self.canvas.reflow()
 
     def sync(self):
+        if self.closing:
+            return
         canvas = self.canvas
         source, group = canvas.source, canvas.group
         rule = canvas.rule
@@ -459,37 +479,65 @@ class AlertLayoutEditor(QWidget):
             for section in ("follow", "positions")))
 
     def start_overlay(self):
+        if self.closing or self.overlay is not None:
+            return
         from src.settings_window.alert_layout_overlay import AlertLayoutOverlay, client_rect
         rect = client_rect()
         if not rect:
             self.hint.setText("未找到可见的 SC2 窗口。请启动或还原游戏，也可以继续使用模拟画面。")
             return
         canvas = self.canvas
-        overlay = AlertLayoutOverlay(self.settings, canvas, rect)
+        settings = self.settings
+        overlay = AlertLayoutOverlay(settings, canvas, rect)
         self.overlay = overlay
-        opacity = self.settings.windowOpacity()
+        opacity = settings.windowOpacity()
         try:
-            self.settings.setWindowOpacity(0)
-            if overlay.exec_() == QDialog.Accepted and not self.closing:
+            settings.setWindowOpacity(0)
+            result = overlay.exec_()
+            if (result == QDialog.Accepted and not self.closing
+                    and not sip.isdeleted(overlay) and not sip.isdeleted(canvas)):
                 canvas.draft = overlay.canvas.draft
                 canvas.source = overlay.canvas.source
                 canvas.reflow()
         finally:
             self.overlay = None
-            overlay.deleteLater()
-            if not self.closing:
-                self.settings.setWindowOpacity(opacity)
-                self.settings.raise_()
-                self.settings.activateWindow()
+            if not sip.isdeleted(overlay):
+                overlay.timer.stop()
+                overlay.canvas.release_images()
+                overlay.deleteLater()
+            if not self.closing and not sip.isdeleted(settings) and not sip.isdeleted(canvas):
+                settings.setWindowOpacity(opacity)
+                settings.raise_()
+                settings.activateWindow()
                 canvas.setFocus()
 
+    def shutdown(self):
+        """End this settings session once, even inside the live dialog's event loop."""
+        if self.closing:
+            return
+        self.closing = True
+        if self.overlay is not None and not sip.isdeleted(self.overlay):
+            self.overlay.reject()
+        self.frame = None
+        self.canvas.release_images()
+        self._label.setText("")  # OutlinedLabel invalidates its cached pixmap.
+        self.settings = None
+
     def stop_overlay(self, closing=False):
-        self.closing = closing
-        if self.overlay is not None:
+        if self.closing:
+            return
+        if closing:
+            settings = self.settings
+            self.shutdown()
+            if not sip.isdeleted(settings):
+                settings.reject()
+            return
+        # Game reset keeps the editor and its draft usable.
+        if self.overlay is not None and not sip.isdeleted(self.overlay):
             self.overlay.reject()
         if self.frame is not None:
             self.frame = None
+            blocked = self.resolution.blockSignals(True)
             self.resolution.removeItem(0)
+            self.resolution.blockSignals(blocked)
             self.change_size()
-        if closing:
-            self.settings.reject()

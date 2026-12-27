@@ -34,6 +34,7 @@ MEMO_TOGGLE_SHORTCUT = 'ctrl + shift + backslash' # 持续开关快捷键
 COUNTDOWN_SHORTCUT = "ctrl + shift + `"
 # 强制恢复神器检测快捷键
 ARTIFACT_FORCE_RECOVERY_SHORTCUT = "ctrl + r+ `"
+VERMILLION_WAVE_SHORTCUT = "ctrl + shift + v"
 
 # 窗体设置项(主界面位置)
 MAIN_WINDOW_X = 1000
@@ -66,6 +67,8 @@ MAP_ALERT_NORMAL_COLOR = 'rgb(239, 255, 238)'  # 倒计时提醒的正常颜色
 MAP_ALERT_WARNING_COLOR = 'rgb(255, 0, 0)'  # 倒计时提醒的警告颜色
 MAP_ALERT_WARNING_FLASH_ENABLED = True  # warning 阶段是否在正常色与警告色之间闪烁
 MAP_ALERT_WARNING_FLASH_INTERVAL_MS = 500  # 闪烁使用现实时间，不跟随游戏时间速度变化
+VERMILLION_WAIT_PERSISTENT = True  # 熔火危机进入波次区间后持续提示
+VERMILLION_WAIT_SECONDS = 5  # 持续提示时为确认后时长，否则为等待提示时长（游戏秒）
 
 # 突变因子提醒配置
 MUTATOR_ALERT_SECONDS = 49  # 突变因子提前提醒时间（秒）/ Mutation factor alert time (in seconds)，我还没做多重提醒，最长间隔就是49秒
@@ -329,6 +332,19 @@ MUTATOR_WIDTH = 27 #UI界面突变图标区域宽度
 
 CONFIG_FILE_NAME = 'settings.json'
 
+
+def validate_vermillion_settings(settings):
+    """忽略无效的波次提示覆盖值，保留默认配置。"""
+    if not isinstance(settings.get('VERMILLION_WAVE_SHORTCUT'), str):
+        settings.pop('VERMILLION_WAVE_SHORTCUT', None)
+    if type(settings.get('VERMILLION_WAIT_PERSISTENT')) is not bool:
+        settings.pop('VERMILLION_WAIT_PERSISTENT', None)
+    seconds = settings.get('VERMILLION_WAIT_SECONDS')
+    minimum = 0 if settings.get('VERMILLION_WAIT_PERSISTENT', VERMILLION_WAIT_PERSISTENT) else 1
+    if type(seconds) is not int or not minimum <= seconds <= 9999:
+        settings.pop('VERMILLION_WAIT_SECONDS', None)
+
+
 def get_settings_path():
     """根据运行环境计算 settings.json 的绝对路径 (项目根目录)"""
     if getattr(sys, 'frozen', False):
@@ -352,6 +368,7 @@ def load_external_settings():
     try:
         with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
             settings = json.load(f)
+            validate_vermillion_settings(settings)
             
         g = globals()
         

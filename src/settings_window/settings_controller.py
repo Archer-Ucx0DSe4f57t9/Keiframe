@@ -1,6 +1,9 @@
 import json
 import os
 
+from PyQt5 import sip
+from PyQt5.QtWidgets import QDialog
+
 from src import config, config_hotkeys
 from src.presentation_modules.alert_layout import defaults
 from src.settings_window.settings_window import SettingsWindow
@@ -35,6 +38,7 @@ class SettingsController:
             try:
                 with open(json_path, "r", encoding="utf-8") as settings_file:
                     user_settings = json.load(settings_file)
+                    config.validate_vermillion_settings(user_settings)
 
                 for key, value in user_settings.items():
                     if hasattr(self.config, key):
@@ -44,39 +48,64 @@ class SettingsController:
                 if active_logger:
                     active_logger.error(f"加载用户配置失败: {exc}")
 
+    def _exiting(self):
+        controller = getattr(self.window, "alert_layout", None)
+        return getattr(self.window, "_safe_exiting", False) or (
+            controller is not None and controller.closed
+        )
+
     def open_settings(self):
         """Create and display the settings dialog while hotkeys are paused."""
 
         window = self.window
-        if window.settings_window is not None and window.settings_window.isVisible():
-            editor = getattr(window.settings_window, "layout_editor", None)
-            if editor is not None and editor.overlay is not None:
-                editor.overlay.raise_()
-                editor.overlay.activateWindow()
+        if self._exiting():
+            return
+        dialog = window.settings_window
+        if dialog is not None:
+            # A hidden dialog can still be unwinding a nested exec_().
+            if isinstance(dialog, QDialog) and sip.isdeleted(dialog):
                 return
-            window.settings_window.raise_()
-            window.settings_window.activateWindow()
+            editor = getattr(dialog, "layout_editor", None)
+            if (editor is not None and editor.closing) or not dialog.isVisible():
+                return
+            target = getattr(editor, "overlay", None)
+            if target is None:
+                target = dialog
+            elif sip.isdeleted(target) or not target.isVisible():
+                return
+            target.raise_()
+            target.activateWindow()
             return
 
-        window.settings_window = self.settings_window_class(window)
-        window.settings_window.settings_saved.connect(window.handle_settings_update)
-
-        self.hotkeys.unhook_global_hotkeys(window)
+        dialog = self.settings_window_class(window)
+        window.settings_window = dialog
         try:
-            window.settings_window.exec_()
+            dialog.settings_saved.connect(window.handle_settings_update)
+            self.hotkeys.unhook_global_hotkeys(window)
+            dialog.exec_()
         finally:
-            controller = getattr(window, "alert_layout", None)
-            if controller is None or not controller.closed:
+            window.settings_window = None
+            # Normal completion emits finished. An interrupted exec_ may not.
+            if isinstance(dialog, QDialog) and not sip.isdeleted(dialog):
+                try:
+                    editor = getattr(dialog, "layout_editor", None)
+                    if editor is not None:
+                        editor.shutdown()
+                finally:
+                    dialog.deleteLater()
+            if not self._exiting():
                 self.hotkeys.init_global_hotkeys(window)
                 self.apply_user_settings()
+                controller = getattr(window, "alert_layout", None)
                 if controller is not None:
                     controller.reload()
-            window.settings_window = None
 
     def handle_settings_update(self, new_settings):
         """Apply the existing subset of settings that can refresh immediately."""
 
         window = self.window
+        if self._exiting():
+            return
         for key, value in new_settings.items():
             setattr(self.config, key, value)
         if getattr(window, "alert_layout", None) is not None:

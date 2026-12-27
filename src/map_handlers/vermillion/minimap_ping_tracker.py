@@ -7,25 +7,30 @@ import threading
 import time
 import uuid
 
-import cv2
-
-from src.game_readers.bright_diamond import PAIR_SECONDS
+from src.game_readers.bright_diamond import PAIR_SECONDS, DiamondFrame, DiamondPair
 from src.game_readers.minimap_red_dot_detector import red_dot_detector
 from src.map_handlers.vermillion.observations import (
     PingKind, PingObservation, Point, SpawnFilter, SpawnZone,
 )
-from src.map_handlers.vermillion.ping_shapes import PingShapes, Pulse
+from src.map_handlers.vermillion.ping_shapes import PingShapes, minimap_bounds
+from src.utils.logging_util import get_logger
+
+
+logger = get_logger(__name__)
 
 
 @dataclass
 class _Track:
-    first: Pulse
-    first_at: float
+    pair: DiamondPair
     first_second: int
     last_empty: int | None
     center: Point
     track_id: str | None = None
     empty_since: float | None = None
+
+    @property
+    def first(self):
+        return self.pair.first
 
 
 class PingStream:
@@ -34,8 +39,8 @@ class PingStream:
     def __init__(self, session_id: str, geometry: SpawnFilter = SpawnFilter()):
         self.session_id = session_id
         self.geometry = geometry
-        self.shapes = PingShapes(geometry)
         self.sequence = 0
+        self._replay_shapes = None
         self._last_at = None
         self._last_second = None
         self._empty = {}
@@ -44,6 +49,7 @@ class PingStream:
         self._unknown_cores: list[Point] = []
         self._interrupted = False
         self._blank = False
+        self.notes = []
 
     def _event(self, kind, at, second, track=None, evidence=()):
         self.sequence += 1
@@ -58,10 +64,11 @@ class PingStream:
             evidence=evidence, coverage_valid=kind != PingKind.INTERRUPTED,
         )
 
-    def interrupt(self, at: float) -> list[PingObservation]:
+    def interrupt(self, at: float, reason="gap") -> list[PingObservation]:
         if self._interrupted:
             return []
         self._interrupted = True
+        self.notes.append(reason)
         self._blank = False
         self._empty.clear()
         # An existing point can survive a gap. Keep it occupied, but never
@@ -72,27 +79,38 @@ class PingStream:
         return [self._event(PingKind.INTERRUPTED, at, None)]
 
     def process_frame(self, image, at: float, second: int | None) -> list[PingObservation]:
-        if image is None or second is None or second < 0:
-            return self.interrupt(at)
+        """Offline replay uses exactly the same analyzer as live subscriptions."""
+        if self._replay_shapes is None:
+            self._replay_shapes = PingShapes(self.geometry)
+        frame = self._replay_shapes.frame(image) if image is not None else None
+        return self.process_diamonds(frame, at, second)
+
+    def process_diamonds(self, frame: DiamondFrame | None, at: float, second: int | None):
+        self.notes.clear()
+        if frame is None:
+            return self.interrupt(at, "missing_frame")
+        if second is None or second < 0:
+            return self.interrupt(at, "missing_clock")
         if self._last_at is not None and at <= self._last_at:
             return []
         events = []
-        if self._last_at is not None and (
-                at - self._last_at > PAIR_SECONDS or not 0 <= second - self._last_second <= 2):
-            events.extend(self.interrupt(at))
+        if self._last_at is not None:
+            if at - self._last_at > PAIR_SECONDS:
+                events.extend(self.interrupt(at, "frame_gap"))
+            elif not 0 <= second - self._last_second <= 2:
+                events.extend(self.interrupt(at, "clock_jump"))
         resuming = self._last_at is None or self._interrupted
         self._last_at, self._last_second = at, second
         self._interrupted = False
-        mask, pulses, cores = self.shapes.analyze(image)
         # A surviving core on the first usable frame may be between pulses.
         # Keep just those locations unavailable until the pixels clear.
         if resuming:
-            self._unknown_cores = cores
+            self._unknown_cores = frame.cores
         elif self._unknown_cores:
-            self._unknown_cores = [p for p in self._unknown_cores if self._occupied(mask, p)]
+            self._unknown_cores = [p for p in self._unknown_cores if frame.occupied(p)]
         outside = []
         by_zone = {zone: [] for zone in SpawnZone}
-        for pulse in pulses:
+        for pulse in frame.pulses:
             zone = self.geometry.zone_at(pulse.center)
             if zone is not None:
                 by_zone[zone].append(pulse)
@@ -101,10 +119,20 @@ class PingStream:
 
         for zone, hits in by_zone.items():
             track = self._tracks.get(zone)
+            match = None
+            if track is not None and track.track_id is None and track.last_empty is not None:
+                if len(hits) > 1 or track.pair.expired(at):
+                    self._reject(track, zone, at - track.pair.started_at,
+                                 "split" if len(hits) > 1 else "expired")
+                else:
+                    match = track.pair.advance(at, hits[0] if hits else None, frame,
+                                               lambda hit: self.geometry.zone_at(hit.center) == zone)
+                    if match is not None:
+                        hits = [match.hit]
             if not hits:
                 if track is not None:
                     # A core left between pulse cycles is still occupied.
-                    if self._occupied(mask, track.center):
+                    if frame.occupied(track.center):
                         track.empty_since = None
                         continue
                     if track.empty_since is None:
@@ -113,6 +141,8 @@ class PingStream:
                         continue
                     if track.track_id is not None:
                         events.append(self._event(PingKind.LEFT, at, second, track))
+                    elif track.last_empty is not None:
+                        self._reject(track, zone, at - track.pair.started_at, "disappeared")
                     del self._tracks[zone]
                 self._empty[zone] = second
                 continue
@@ -124,26 +154,28 @@ class PingStream:
                 if (len(hits) > 1 or any(math.dist(first.center, p) <= 8 for p in self._outside)
                         or any(math.dist(first.center, p) <= 4 for p in self._unknown_cores)):
                     empty = None
-                self._tracks[zone] = _Track(first, at, second, empty, first.center)
+                self._tracks[zone] = _Track(DiamondPair(first, at), second, empty, first.center)
+                reason = "blocked" if empty is None else "start"
+                self.notes.append(f"{zone.value}/{reason}/r{first.radius:g}")
+                logger.info("TVP start t=%s zone=%s center=(%.1f,%.1f) r=%.1f expanded=%s clipped=%s empty=%s",
+                            second, zone.value, *first.center, first.radius, first.expanded, first.clipped, empty)
                 continue
             hit = min(hits, key=lambda p: math.dist(track.center, p.center))
             track.empty_since = None
             moved = math.dist(track.center, hit.center) >= 2
             track.center = hit.center
             if track.track_id is not None:
+                if hit.strong_flash:
+                    self.notes.append(f"{zone.value}/occupied")
                 if moved:
                     events.append(self._event(PingKind.MOVED, at, second, track))
                 continue
-            if track.last_empty is None:
-                continue
-            if len(hits) > 1 or at - track.first_at > PAIR_SECONDS:
-                track.last_empty = None
-                continue
-            if hit.contracts_from(track.first):
+            if match is not None:
                 track.track_id = str(self.sequence + 1)
-                evidence = ("core", "diamond", "contraction")
-                if track.first.clipped or hit.clipped:
-                    evidence += ("clipped",)
+                evidence = match.evidence
+                self.notes.append(f"{zone.value}/confirmed")
+                logger.info("TVP confirmed t=%s zone=%s delay=%.3f evidence=%s",
+                            track.first_second, zone.value, at - track.pair.started_at, evidence)
                 events.append(self._event(PingKind.APPEARED, at, second, track, evidence))
 
         self._outside = outside
@@ -153,10 +185,11 @@ class PingStream:
         self._blank = blank
         return events
 
-    @staticmethod
-    def _occupied(mask, center):
-        x, y = (round(v) for v in center)
-        return cv2.countNonZero(mask[max(0, y - 4):y + 5, max(0, x - 4):x + 5]) >= 3
+    def _reject(self, track, zone, age, reason):
+        self.notes.append(f"{zone.value}/{reason}")
+        logger.info("TVP rejected t=%s zone=%s age=%.3f reason=%s",
+                    track.first_second, zone.value, age, reason)
+        track.last_empty = None
 
 
 class MinimapPingTracker:
@@ -170,6 +203,7 @@ class MinimapPingTracker:
         self._capacity = capacity
         self._lock = threading.Lock()
         self._queue = deque()
+        self._samples = deque(maxlen=2048)
         self._subscription = None
         self._session = None
         self._game_id = None
@@ -184,19 +218,22 @@ class MinimapPingTracker:
         stream = PingStream(session, self.geometry)
         started_at = time.perf_counter()
 
-        def receive(image, at, second, frame_game_id):
+        def receive(frame, at, second, frame_game_id):
             if at < started_at or session != self._session:
                 return
             if frame_game_id != game_id:
-                image = None
-            events = stream.process_frame(image, at, second)
-            if events:
-                with self._lock:
-                    if session == self._session:
-                        self._enqueue(stream, events)
+                frame = None
+            events = stream.process_diamonds(frame, at, second)
+            with self._lock:
+                if session == self._session:
+                    self._enqueue(stream, events)
+                    if frame is not None and second is not None and second >= 0:
+                        self._samples.append((second, at, tuple(stream.notes)))
+                    elif stream.notes and self._samples:
+                        self._samples.append((self._samples[-1][0], None, tuple(stream.notes)))
 
         self._session, self._game_id = session, game_id
-        self._subscription = self.detector.subscribe_frames(receive)
+        self._subscription = self.detector.subscribe_diamonds(receive, minimap_bounds(self.geometry))
         return session
 
     def _enqueue(self, stream, events):
@@ -215,12 +252,27 @@ class MinimapPingTracker:
                     continue
                 else:
                     self._queue.clear()
+                    logger.warning("TVP observation queue overflow, coverage interrupted")
                     if event.kind == PingKind.INTERRUPTED:
                         self._queue.append(event)
                     else:
-                        self._queue.extend(stream.interrupt(event.captured_at))
+                        self._queue.extend(stream.interrupt(event.captured_at, "queue_overflow"))
                     return
             self._queue.append(event)
+
+    def diagnostics(self, start, end):
+        """Summarize a missed window without retaining images or player data."""
+        with self._lock:
+            samples = tuple(self._samples)
+        times = []
+        notes = deque(maxlen=12)
+        for second, at, reasons in samples:
+            if start <= second <= end:
+                if at is not None:
+                    times.append(at)
+                notes.extend(f"{second}/{reason}" for reason in reasons)
+        gap = max((b - a for a, b in zip(times, times[1:])), default=0)
+        return f"frames={len(times)} max_gap={gap:.3f}s recent={','.join(notes) or '-'}"
 
     def drain_observations(self, monitor_id: str) -> tuple[PingObservation, ...]:
         with self._lock:
@@ -237,7 +289,8 @@ class MinimapPingTracker:
             subscription = self._subscription
             self._session = self._subscription = self._game_id = None
             self._queue.clear()
-        self.detector.unsubscribe_frames(subscription)
+            self._samples.clear()
+        self.detector.unsubscribe_diamonds(subscription)
 
     def reset(self) -> None:
         if self._session is not None:
