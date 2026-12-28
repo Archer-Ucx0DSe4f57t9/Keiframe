@@ -31,11 +31,12 @@ class MapVariantRule:
     min_confirmed_frames: int = 2
     min_score: float = 0.58
     high_score: float = 0.82
+    extra_regions: Tuple[Region, ...] = ()
 
 
 TEMPLE_RULE_ID = "temple_of_the_past_red_dot_branch"
 TEMPLE_MAPS = ("往日神庙-A", "往日神庙-B")
-VOID_MAPS = ("虚空撕裂-左", "虚空撕裂-右")
+VOID_MAPS = ("虚空撕裂-A", "虚空撕裂-B")
 VOID_PORTRAIT_LEAD = 2
 
 
@@ -139,13 +140,14 @@ TEMPLE_RULE = MapVariantRule(
     region_mode=MinimapRedDotDetector.REGION_CENTER_IN,
 )
 
-# 地图名与首波来向相反。沿用 264×259 小地图的右侧区域，左侧按水平镜像取区。
+# B 分支的首波红点可出现在小地图左侧或上方约 (150, 24) 处。
 VOID_RULES = (
     MapVariantRule(
         rule_id="void_trashing_red_dot_branch",
         start_second=180,
         end_second=190,
-        region=(156, 94, 262, 189),
+        # 以绿箭头所在的竖线为界，忽略左侧基地交战，出点不限高度。
+        region=(125, 0, 264, 259),
         region_mode=MinimapRedDotDetector.REGION_CORE_BBOX_IN,
         target_map=VOID_MAPS[0],
     ),
@@ -154,6 +156,7 @@ VOID_RULES = (
         start_second=240,
         end_second=250,
         region=(2, 94, 108, 189),
+        extra_regions=((125, 3, 173, 57),),
         region_mode=MinimapRedDotDetector.REGION_CORE_BBOX_IN,
         target_map=VOID_MAPS[1],
     ),
@@ -176,6 +179,14 @@ def void_portrait_run(samples, start, end):
         last = sample.second
         longest = max(longest, run)
     return longest
+
+
+def void_first_wave_absent(result):
+    """窗口逐秒覆盖。允许 6119 短秒，但不能用某一秒的密集截图代替整段观测。"""
+    rule = VOID_RULES[0]
+    frames = result.get("clear_frames", {})
+    counts = [frames.get(sec, 0) for sec in range(rule.start_second, rule.end_second + 1)]
+    return not result.get("suspect_frames") and all(counts) and counts.count(1) <= 2
 
 
 class MapVariantAutoResolver:
@@ -237,7 +248,7 @@ class MapVariantAutoResolver:
         
     def disable_by_manual(self, reason: str = "manual_selection") -> None:
         """
-        用户手动选择 A/B 或左/右后，本局不要再自动改分支。
+        用户手动选择 A/B 后，本局不要再自动改分支。
         """
         self.disabled_by_manual = True
         self.manual_disable_reason = reason
@@ -354,6 +365,8 @@ class MapVariantAutoResolver:
             game_window=(rule.start_second, rule.end_second),
             local_patch=(15, 180, 80, 244) if rule.rule_id == TEMPLE_RULE_ID else None,
             region=rule.region,
+            extra_regions=rule.extra_regions,
+            track_absence=rule is VOID_RULES[0],
             region_mode=rule.region_mode,
             min_confirmed_frames=rule.min_confirmed_frames,
             min_score=rule.min_score,
@@ -495,7 +508,7 @@ class MapVariantAutoResolver:
             dots = result.get("detections", ())
             samples, unavailable = self.portrait.snapshot()
             run = 0 if unavailable else void_portrait_run(samples, rule.start_second, rule.end_second)
-            # 双证据可提前确定。头像不可用时只需红点，否则等到窗口结束再用单项。
+            # 双证据可提前确定。未看到首波必须等整个 3 分钟窗口结束再判断。
             if not ended and not (dots and (run or unavailable)):
                 return False
 
@@ -503,19 +516,34 @@ class MapVariantAutoResolver:
             self.portrait.reset()
             self.resolved_rule_ids.add(rule.rule_id)
             self.logger.info(
-                "虚空撕裂 window=%s-%s target=%s dot=%s portrait_run=%s unavailable=%s frames=%s",
+                "虚空撕裂 window=%s-%s checking=%s dot=%s portrait_run=%s unavailable=%s "
+                "frames=%s clear=%s suspect=%s",
                 rule.start_second, rule.end_second, rule.target_map, dots[0] if dots else None,
                 run, unavailable, result.get("frame_updates", 0),
+                result.get("clear_frames"), result.get("suspect_frames"),
             )
-            if not dots and run < MIN_PRESENT_SECONDS:
-                if rule is VOID_RULES[-1]:
+            if dots:
+                target = rule.target_map
+                evidence = "首波红点和头像框" if run else "首波红点"
+            elif rule is VOID_RULES[0]:
+                # 新起的持续对话与空图冲突时留给 4 分钟复核，不能仅凭头像锁定 A 分支。
+                if run >= MIN_PRESENT_SECONDS or not void_first_wave_absent(result):
+                    continue
+                target = VOID_MAPS[1]
+                evidence = "3分钟连续未见首波红点，"
+            else:
+                if run < MIN_PRESENT_SECONDS:
                     self._show_variant_message(f"虚空撕裂首波证据不足，暂用{self._get_current_map_name()}")
-                continue
+                    continue
+                target = rule.target_map
+                evidence = "首波头像框"
 
+            switched = self._switch_map(target)
+            if self._get_current_map_name() != target:
+                self.logger.warning("虚空撕裂切换未生效 target=%s evidence=%s", target, evidence)
+                continue
             self.resolved_rule_ids.update(item.rule_id for item in VOID_RULES)
-            evidence = "红点和头像框" if dots and run else "红点" if dots else "头像框"
-            switched = self._switch_map(rule.target_map)
-            self._show_variant_message(f"首波{evidence}匹配{rule.target_map}")
+            self._show_variant_message(f"{evidence}匹配{target}")
             return switched
         return False
 

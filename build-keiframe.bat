@@ -6,7 +6,7 @@ setlocal enableextensions enabledelayedexpansion
 set "SCRIPT_DIR=%~dp0"
 set "PROJECT_NAME=Keiframe"
 set "SPEC_FILE=Keiframe.spec"
-set "RELEASE_NAME=Keiframe_Release_v200"
+set "RELEASE_NAME=Keiframe_Release_v210"
 set "RELEASE_DIR=%SCRIPT_DIR%dist\%RELEASE_NAME%"
 set "ARCHIVE_PATH=%SCRIPT_DIR%dist\%RELEASE_NAME%.7z"
 set "OCR_SOURCE_DIR=%SCRIPT_DIR%resources\ocr\ppocrv5"

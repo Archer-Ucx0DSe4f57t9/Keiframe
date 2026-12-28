@@ -180,6 +180,7 @@ class _MonitorState:
     min_confirmed_frames: int
     min_score: float
     high_score: float
+    extra_regions: Tuple[Region, ...] = ()
     tracks: Dict[str, _Track] = field(default_factory=dict)
     active: bool = True
     expired: bool = False
@@ -195,11 +196,30 @@ class _MonitorState:
     coverage_start: Optional[int] = None
     max_gap: float = 0.0
     empty_seconds: set[int] = field(default_factory=set)
+    track_absence: bool = False
+    clear_frames: Dict[int, int] = field(default_factory=dict)
+    last_clear_at: Optional[float] = None
+    suspect_frames: int = 0
+
+    @property
+    def regions(self):
+        return (self.region, *self.extra_regions) if self.region is not None else ()
 
     def break_coverage(self):
         self.coverage_start = None
         self.last_empty_second = None
         self.tracks = {key: track for key, track in self.tracks.items() if track.confirmed}
+
+    def record_absence(self, captured_at, visible, suspect):
+        # 只用窗口内不同时间戳的新截图。预热、黑屏和过期画面不能填补采样间断。
+        if suspect:
+            self.suspect_frames += 1
+        elif visible:
+            if self.last_clear_at is not None and captured_at - self.last_clear_at > PAIR_SECONDS:
+                self.clear_frames.clear()
+            self.last_clear_at = captured_at
+            second = self.last_second
+            self.clear_frames[second] = self.clear_frames.get(second, 0) + 1
 
     def begin_frame(self, captured_at, game_second):
         if captured_at < self.started_at or (
@@ -220,6 +240,9 @@ class _MonitorState:
             if delta < 0:
                 self.empty_seconds.clear()
                 self.tracks.clear()
+                self.clear_frames.clear()
+                self.last_clear_at = None
+                self.suspect_frames = 0
             clock_jumped = not 0 <= delta <= 2
             if gap > PAIR_SECONDS or clock_jumped:
                 self.break_coverage()
@@ -1136,6 +1159,8 @@ class MinimapRedDotDetector:
         high_score: float = 0.82,
         game_window: Optional[Tuple[int, int]] = None,
         local_patch: Optional[Region] = None,
+        extra_regions: Tuple[Region, ...] = (),
+        track_absence: bool = False,
     ) -> str:
         """
         开启一个检测窗口。
@@ -1164,6 +1189,10 @@ class MinimapRedDotDetector:
                 只接受采集时带有新鲜游戏秒的帧，含起止两秒。
             local_patch:
                 在此裁片内允许邻近亮红菱形双帧确认。中心必须落入 region。
+            extra_regions:
+                额外的独立出点区域。候选须在单个区域内满足 region_mode。
+            track_absence:
+                为限定游戏秒的窗口统计监控区域内无红点的连续有效帧。
 
         Returns:
             monitor_id
@@ -1180,12 +1209,18 @@ class MinimapRedDotDetector:
 
         if region is not None:
             self._validate_region(region)
+        if extra_regions and region is None:
+            raise ValueError("extra_regions requires a primary region")
+        for area in extra_regions:
+            self._validate_region(area)
         if local_patch is not None:
             self._validate_region(local_patch)
             if region is None or region_mode != self.REGION_CENTER_IN:
                 raise ValueError("local_patch requires a center_in region")
         if game_window is not None and game_window[0] > game_window[1]:
             raise ValueError("game_window must be in chronological order")
+        if track_absence and game_window is None:
+            raise ValueError("track_absence requires a game_window")
 
         now = time.perf_counter()
         monitor_id = str(uuid.uuid4())
@@ -1201,6 +1236,8 @@ class MinimapRedDotDetector:
             high_score=float(high_score),
             game_window=game_window,
             local_patch=local_patch,
+            extra_regions=tuple(extra_regions),
+            track_absence=track_absence,
         )
 
         with self._lock:
@@ -1377,8 +1414,11 @@ class MinimapRedDotDetector:
         diamonds = frame.window_candidates(self._analyzer._score_diamond_candidate)
         if self.debug:
             logger.debug("red dot frame candidates=%d bright=%d", len(candidates), len(diamonds))
+        # 战争迷雾可能遮住整个出点区。用全图对比度排除黑屏或纯色占位画面。
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        visible = cv2.meanStdDev(gray)[1][0, 0] >= 8
         self._update_monitors_with_candidates(candidates, captured_at, frame_id,
-                                              game_second, frame, diamonds)
+                                              game_second, frame, diamonds, visible)
 
     def _copy_minimap_roi(self, right_padding=0):
         """
@@ -1464,6 +1504,7 @@ class MinimapRedDotDetector:
         game_second: Optional[int] = None,
         frame: Optional[DiamondFrame] = None,
         diamonds=(),
+        visible=False,
     ) -> None:
         with self._lock:
             for monitor in self._monitors.values():
@@ -1485,6 +1526,11 @@ class MinimapRedDotDetector:
                                                   if math.dist(d.center, local.center) > 8]
                 region_candidates = self._region_candidates(candidates, observations, monitor)
                 observed = self._update_monitor_tracks(monitor, region_candidates, now, frame_id, frame)
+                if monitor.track_absence:
+                    # 轨迹已按区域过滤，尚未形成候选的孤立亮红核心也只检查同一区域。
+                    cores = frame.cores if frame is not None else ()
+                    suspect = observed or any(self._point_in_monitor(center, monitor) for center in cores)
+                    monitor.record_absence(now, visible, suspect)
                 if not observed and empty_patch:
                     monitor.last_empty_second = game_second
                     if monitor.game_window is not None:
@@ -1519,7 +1565,7 @@ class MinimapRedDotDetector:
                 eligible.append(candidate)
             elif (monitor.region_mode == self.REGION_CORE_BBOX_IN and candidate.bright
                   and candidate.bright.core is None
-                  and self._point_in_region(*candidate.bright.center, monitor.region)):
+                  and self._point_in_monitor(candidate.bright.center, monitor)):
                 # Keep only the unconfirmed outer geometry until a core is visible.
                 eligible.append(replace(candidate, center=candidate.bright.center, legacy=False,
                                         core_bbox=None, has_outer_ring=False))
@@ -1674,21 +1720,24 @@ class MinimapRedDotDetector:
         candidate: _FrameCandidate,
         monitor: _MonitorState
     ) -> bool:
-        region = monitor.region
-        if region is None:
+        if monitor.region is None:
             return True
 
         if monitor.region_mode == self.REGION_CENTER_IN:
-            cx, cy = candidate.center
-            return self._point_in_region(cx, cy, region)
+            return self._point_in_monitor(candidate.center, monitor)
 
         if monitor.region_mode == self.REGION_CORE_BBOX_IN:
-            return candidate.core_bbox is not None and self._bbox_inside_region(candidate.core_bbox, region)
+            return candidate.core_bbox is not None and any(
+                self._bbox_inside_region(candidate.core_bbox, area) for area in monitor.regions
+            )
 
         if monitor.region_mode == self.REGION_FULL_BBOX_IN:
-            return self._bbox_inside_region(candidate.bbox, region)
+            return any(self._bbox_inside_region(candidate.bbox, area) for area in monitor.regions)
 
         return False
+
+    def _point_in_monitor(self, point: Point, monitor: _MonitorState) -> bool:
+        return monitor.region is None or any(self._point_in_region(*point, area) for area in monitor.regions)
 
     @staticmethod
     def _point_in_region(x: float, y: float, region: Region) -> bool:
@@ -1761,6 +1810,8 @@ class MinimapRedDotDetector:
             "ends_at": monitor.ends_at,
             "updated_at": monitor.updated_at,
             "frame_updates": monitor.frame_updates,
+            "clear_frames": dict(monitor.clear_frames),
+            "suspect_frames": monitor.suspect_frames,
             "max_gap": monitor.max_gap,
             "last_second": monitor.last_second,
             "reason": monitor.reason,

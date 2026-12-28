@@ -38,12 +38,11 @@
             "sound": "Default.mp3"
         }
     ],
+    "ARTIFACT_ALERT_ENABLED": true,
     "ARTIFACT_READY_DETECTION_MODE": "ready",
     "ARTIFACT_TIMED_TRIGGER_SECONDS": 117,
     "ARTIFACT_TIMED_TRIGGER_NO_NOT_IDLE_TIMEOUT_SECONDS": 61,
     "ARTIFACT_TIMED_COUNTDOWN_ADVANCE_SECONDS": 15,
-    "ARTIFACT_ALERT_OFFSET_X": 1100,
-    "ARTIFACT_ALERT_OFFSET_Y": 220,
     "ARTIFACT_ALERT_HEIGHT": 40,
     "ARTIFACT_ALERT_FONT_SIZE": 30,
     "ARTIFACT_ALERT_VERTICAL_OFFSET": -10,
@@ -64,8 +63,6 @@
     "SUPPLY_ALERT_COLOR_TWO": "rgb(255,60,60)",
     "SUPPLY_ALERT_SOUND": "需要更多的补给单位.wav",
     "SUPPLY_SOUND_MIN_INTERVAL_SECONDS": 30,
-    "SUPPLY_ALERT_OFFSET_X": 2400,
-    "SUPPLY_ALERT_OFFSET_Y": 60,
     "SUPPLY_ALERT_WIDTH": 90,
     "SUPPLY_ALERT_HEIGHT": 36,
     "SUPPLY_ALERT_FONT_SIZE": 28,
@@ -76,19 +73,17 @@
     "MAP_ALERT_WARNING_COLOR": "rgb(255, 0, 0)",
     "MAP_ALERT_WARNING_FLASH_ENABLED": true,
     "MAP_ALERT_WARNING_FLASH_INTERVAL_MS": 500,
-    "TOAST_OFFSET_X": 1500,
-    "TOAST_OFFSET_Y": 650,
     "TOAST_LINE_HEIGHT": 40,
     "TOAST_FONT_SIZE": 28,
     "TOAST_VERTICAL_OFFSET": -11,
+    "VERMILLION_WAIT_PERSISTENT": true,
+    "VERMILLION_WAIT_SECONDS": 5,
     "MUTATOR_ALERT_SECONDS": 49,
     "MUTATOR_WARNING_THRESHOLD_SECONDS": 10,
     "MUTATOR_NORMAL_COLOR": "rgb(255, 255, 255)",
     "MUTATOR_WARNING_COLOR": "rgb(255, 0, 0)",
     "MUTATOR_WARNING_FLASH_ENABLED": true,
     "MUTATOR_WARNING_FLASH_INTERVAL_MS": 500,
-    "MUTATOR_ALERT_OFFSET_X": 1500,
-    "MUTATOR_ALERT_OFFSET_Y": 400,
     "MUTATOR_ALERT_LINE_HEIGHT": 40,
     "MUTATOR_ALERT_FONT_SIZE": 28,
     "MUTATOR_VERTICAL_OFFSET": -11,
@@ -99,6 +94,7 @@
     "MEMO_TOGGLE_SHORTCUT": "backslash",
     "COUNTDOWN_SHORTCUT": "`",
     "ARTIFACT_FORCE_RECOVERY_SHORTCUT": "ctrl + r",
+    "VERMILLION_WAVE_SHORTCUT": "",
     "MUTATOR_AND_ENEMY_RACE_RECOGNIZER_ROI": [
         1800,
         50,
@@ -114,6 +110,31 @@
     "MALWARFARE_HERO_OFFSET": 97,
     "MALWARFARE_ZWEIHAKA_OFFSET": 181,
     "MALWARFARE_REPLAY_OFFSET": 49,
+    "TOAST_OFFSET_X": 1500,
+    "TOAST_OFFSET_Y": 650,
+    "MUTATOR_ALERT_OFFSET_X": 1500,
+    "MUTATOR_ALERT_OFFSET_Y": 400,
+    "ARTIFACT_ALERT_OFFSET_X": 1100,
+    "ARTIFACT_ALERT_OFFSET_Y": 220,
+    "SUPPLY_ALERT_OFFSET_X": 2384,
+    "SUPPLY_ALERT_OFFSET_Y": 70,
+    "ALERT_LAYOUT": {
+        "version": 1,
+        "positions": {
+            "supply": {
+                "anchor": "top_right",
+                "dx": -48,
+                "dy": 70,
+                "anchor_mode": "auto"
+            }
+        },
+        "follow": {
+            "countdown": "map",
+            "artifact": "common",
+            "enemy_composition": "common",
+            "map_variant": "common"
+        }
+    },
     "MALWARFARE_ROI": {
         "zh": {
             "purified_count": [

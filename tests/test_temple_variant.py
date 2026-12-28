@@ -106,7 +106,7 @@ class TempleVariantTests(unittest.TestCase):
 
     def test_pending_review_cancelled_on_lifecycle_changes(self):
         for cancel in (lambda: self.resolver.manual_map_activated(variants.TEMPLE_MAPS[0]),
-                       lambda: self.resolver.map_changed(variants.TEMPLE_MAPS[1], "虚空撕裂-左"),
+                       lambda: self.resolver.map_changed(variants.TEMPLE_MAPS[1], "虚空撕裂-A"),
                        lambda: self.resolver.update(200, False), self.resolver.reset,
                        self.resolver.shutdown):
             self.resolver.reset()
