@@ -23,18 +23,29 @@ def normalize_client(frame):
     return cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_AREA)
 
 
-def has_queue_frame(normalized):
+def queue_offset(normalized):
+    """Identify the HUD by its actual borders, independent of language settings."""
     strip = normalized[:, 836:875].max(axis=2)
-    return (np.mean(strip[[931, 985, 990]] > 70) > 0.85
-            and np.mean(strip[[929, 988]] < 35) > 0.8)
+    # The lower layout has thicker borders, so the dark probes move only 4 px.
+    for offset, dark in ((0, [929, 988]), (5, [933, 992])):
+        bright = [931 + offset, 985 + offset, 990 + offset]
+        if np.mean(strip[bright] > 70) > 0.85 and np.mean(strip[dark] < 35) > 0.8:
+            return offset
+    return None
+
+
+def has_queue_frame(normalized):
+    return queue_offset(normalized) is not None
 
 
 def extract_queue_icons(frame):
     normalized = normalize_client(frame)
     anchors = ((833, 935), (833, 994), (892, 994), (952, 994), (1011, 994))
-    queue_present = has_queue_frame(normalized)
+    offset = queue_offset(normalized)
+    queue_present = offset is not None
     icons = []
     for left, top in anchors:
+        top += offset or 0
         crop = normalized[top:top + 48, left:left + 48].copy()
         intensity = crop.max(axis=2)
         bands = np.concatenate((intensity[2:11, 3:-3], intensity[-11:-2, 3:-3]))

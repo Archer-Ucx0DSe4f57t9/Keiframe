@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from src.db.research_icon_catalog import ResearchEntry
-from src.game_readers.research_queue_icons import extract_queue_icons, has_queue_frame, normalize_client
+from src.game_readers.research_queue_icons import extract_queue_icons, normalize_client, queue_offset
 
 
 @dataclass(frozen=True)
@@ -21,8 +21,8 @@ def _features(image):
     return cv2.resize(image[3:-3, 3:-3], (18, 18), interpolation=cv2.INTER_AREA)
 
 
-def _title(frame):
-    mask = frame[891:918, 838:1052].max(axis=2) > 75
+def _title(frame, offset=0):
+    mask = frame[891 + offset:918 + offset, 838:1052].max(axis=2) > 75
     if mask.sum() < 35:
         return b""
     return np.packbits(mask).tobytes()
@@ -78,10 +78,11 @@ class ResearchQueueReader:
 
     def read(self, frame):
         frame = normalize_client(frame)
-        title = _title(frame)
+        offset = queue_offset(frame)
+        title = _title(frame, offset or 0)
         if not title:
             return None
-        if not has_queue_frame(frame):
+        if offset is None:
             empty_head = np.mean(frame[935:983, 833:881].max(axis=2) < 25) > 0.97
             armor = np.mean(frame[986:1032, 923:969].max(axis=2) > 65) > 0.18
             if empty_head and armor:
@@ -98,7 +99,7 @@ class ResearchQueueReader:
             slots.append(item)
             if item is not None or icon.suggested:
                 occupied = len(slots)
-        values = frame[978:982, 893:999].max(axis=2).mean(axis=0) > 90
+        values = frame[978 + offset:982 + offset, 893:999].max(axis=2).mean(axis=0) > 90
         count = int(values.sum())
         progress = count / len(values) if not values[count:].any() else None
         return QueueObservation(title, tuple(slots[:occupied]), progress, _selection(frame))

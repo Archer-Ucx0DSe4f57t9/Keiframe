@@ -14,6 +14,10 @@ from src.db.research_icon_catalog import ResearchCatalog, ResearchEntry
 from src.game_readers.commander_catalog import COMMANDERS
 from src.game_readers.research_queue_icons import extract_queue_icons
 from src.utils.fileutil import get_project_root
+from tools.research_catalog.batch import BatchDialog, run_scan
+from tools.research_catalog.scan import VIDEO_EXTENSIONS
+from tools.research_catalog.suggest import suggestions
+from tools.research_catalog.widgets import fill_presets, filter_presets, pixmap, seconds_box
 
 
 def research_presets(commander, times):
@@ -29,25 +33,10 @@ def research_presets(commander, times):
     return presets
 
 
-def pixmap(image):
-    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    height, width = rgb.shape[:2]
-    return QtGui.QPixmap.fromImage(QtGui.QImage(
-        rgb.data, width, height, rgb.strides[0], QtGui.QImage.Format_RGB888
-    ).copy())
-
-
 def button(text, action, layout):
     widget = qt.QPushButton(text)
     widget.clicked.connect(action)
     layout.addWidget(widget)
-    return widget
-
-
-def seconds_box(value):
-    widget = qt.QSpinBox()
-    widget.setRange(1, 86400)
-    widget.setValue(value)
     return widget
 
 
@@ -58,6 +47,7 @@ class ImportWindow(qt.QWidget):
         self.catalog = None
         self.source = None
         self.samples = []
+        self.auto_rows = {}
         self.video = None
         self.video_fps = 0.0
         self.dirty = False
@@ -90,7 +80,7 @@ class ImportWindow(qt.QWidget):
         self.commander.addItem("选择指挥官")
         for commander in COMMANDERS:
             self.commander.addItem(f"{commander.display_zh} · {commander.canonical_en}", commander)
-        self.commander.setToolTip("仅筛选科技预设，切换指挥官时请另选对应图库")
+        self.commander.setToolTip("按指挥官预识别新裁片并筛选预设，切换指挥官时请另选对应图库")
         self.commander.currentIndexChanged.connect(self.refresh_presets)
         metadata.addWidget(self.commander)
         metadata.addWidget(qt.QLabel("本批所属建筑"))
@@ -108,10 +98,18 @@ class ImportWindow(qt.QWidget):
         self.table.horizontalHeader().setSectionResizeMode(2, qt.QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.itemChanged.connect(self.mark_dirty)
+        self.table.itemChanged.connect(self.filter_choices)
         layout.addWidget(self.table)
         storage = qt.QHBoxLayout()
         layout.addLayout(storage)
         button("选择 / 新建图库", self.choose_catalog, storage)
+        scan = qt.QPushButton("批量扫描录像")
+        menu = qt.QMenu(scan)
+        menu.addAction("选择录像（可多选）", lambda: self.scan_videos(False))
+        menu.addAction("选择录像文件夹", lambda: self.scan_videos(True))
+        scan.setMenu(menu)
+        scan.setToolTip("请先选择指挥官和对应图库，每批只扫描同一指挥官的录像")
+        storage.addWidget(scan)
         button("查看图库 / 改时长", self.show_catalog, storage)
         button("保存勾选项", self.save, storage)
         self.status = qt.QLabel("尚未选择图库。未勾选的槽位不会保存。")
@@ -124,13 +122,75 @@ class ImportWindow(qt.QWidget):
         presets = research_presets(commander, self.times)
         for row in range(self.table.rowCount()):
             picker = self.table.cellWidget(row, 4)
-            picker.clear()
-            picker.setEnabled(bool(presets))
-            picker.addItem("先选指挥官" if not presets else
-                           "通用攻防预设" if not self.times[commander.canonical_en] else "选择科技…")
-            for name, seconds in presets.items():
-                picker.addItem(f"{name}　{seconds} 秒", (name, seconds))
-            picker.view().setMinimumWidth(picker.view().sizeHintForColumn(0) + 36)
+            fill_presets(picker, presets, "先选指挥官" if not presets else
+                         "通用攻防预设" if not self.times[commander.canonical_en] else "选择科技…")
+
+        dirty = self.dirty
+        for r, (name, seconds, original) in self.auto_rows.items():
+            item = self.table.item(r, 2)
+            duration = self.table.cellWidget(r, 3)
+            if item.text() == name and duration.value() == seconds:
+                item.setText("")
+                duration.setValue(original)
+        self.auto_rows.clear()
+        if commander:
+            images = ((r, cv2.imdecode(np.frombuffer(self.samples[r], np.uint8), cv2.IMREAD_COLOR))
+                      for r in self.checked_rows() if not self.table.item(r, 2).text())
+            manual = {self.table.item(r, 2).text().strip() for r in self.checked_rows()}
+            for r, name in suggestions(commander.canonical_en, images).items():
+                if name in presets and name not in manual:
+                    duration = self.table.cellWidget(r, 3)
+                    self.auto_rows[r] = name, presets[name], duration.value()
+                    self.table.item(r, 2).setText(name)
+                    duration.setValue(presets[name])
+        self.dirty = dirty
+        self.filter_choices()
+
+    def filter_choices(self):
+        filter_presets([(self.table.cellWidget(r, 4), self.table.item(r, 2).text().strip(),
+                         bool(self.table.item(r, 0).checkState())) for r in range(len(self.samples))])
+
+    def scan_videos(self, folder):
+        commander = self.commander.currentData()
+        if commander is None:
+            qt.QMessageBox.information(self, "批量扫描", "请先选择指挥官，并确认使用该指挥官的图库。")
+            return
+        if self.catalog is None and not self.choose_catalog():
+            return
+        initial = str(self.source.parent) if self.source else get_project_root()
+        title = f"选择{commander.display_zh}的录像 · {Path(self.catalog.path).name}"
+        if folder:
+            directory = qt.QFileDialog.getExistingDirectory(self, title, initial)
+            if not directory:
+                return
+            try:
+                paths = sorted(p for p in Path(directory).iterdir()
+                               if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
+            except OSError as error:
+                qt.QMessageBox.warning(self, "无法读取目录", str(error))
+                return
+            if not paths:
+                qt.QMessageBox.information(self, "没有录像", "所选文件夹中没有支持的录像。")
+                return
+        else:
+            formats = " ".join("*" + ext for ext in VIDEO_EXTENSIONS)
+            files, _ = qt.QFileDialog.getOpenFileNames(self, title, initial, f"录像 ({formats})")
+            if not files:
+                return
+            paths = list(map(Path, files))
+        result = run_scan(self, paths, self.catalog.path, commander.canonical_en)
+        if result is None:
+            return
+        if result.warnings:
+            qt.QMessageBox.warning(self, "扫描提示", "\n".join(result.warnings))
+        if not result.groups:
+            qt.QMessageBox.information(self, "扫描完成", "未发现连续两帧稳定的单选研发图标。")
+            return
+        dialog = BatchDialog(self, result, self.catalog, commander.display_zh,
+                             research_presets(commander, self.times))
+        if dialog.exec_():
+            self.status.setText(f"批量保存 {dialog.saved} 项 · {self.catalog.path}")
+        dialog.deleteLater()
 
     def apply_preset(self, row, index):
         if index <= 0:
@@ -159,7 +219,7 @@ class ImportWindow(qt.QWidget):
         source = Path(path)
         capture = None
         try:
-            if source.suffix.lower() in {".mp4", ".mkv", ".avi", ".mov"}:
+            if source.suffix.lower() in VIDEO_EXTENSIONS:
                 capture = cv2.VideoCapture(path)
                 success, frame = capture.read()
                 if not success:
@@ -213,7 +273,9 @@ class ImportWindow(qt.QWidget):
     def load_frame(self, frame):
         panel, icons = extract_queue_icons(frame)
         self.preview.setPixmap(pixmap(panel))
+        blocker = QtCore.QSignalBlocker(self.table)
         self.samples = []
+        self.auto_rows.clear()
         self.table.setRowCount(0)
         for row, icon in enumerate(icons):
             self.table.insertRow(row)
@@ -233,6 +295,7 @@ class ImportWindow(qt.QWidget):
             self.table.setCellWidget(row, 4, picker)
             self.table.setRowHeight(row, 50)
             self.samples.append(cv2.imencode(".png", icon.image)[1].tobytes())
+        blocker.unblock()
         self.refresh_presets()
         self.dirty = False
 

@@ -64,6 +64,25 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(window.table.cellWidget(0, 3).value(), 200)
         self.assertEqual(window.table.item(1, 2).text(), "")
 
+    def test_offline_suggestion_and_commander_change(self):
+        window = ImportWindow()
+        frame = example_frame()
+        with np.load(Path(__file__).with_name("research_features.npz")) as data:
+            feature = data["Nova|Ghost Visor"][0]
+            self.assertTrue(all(name in window.times[c] for c, name in
+                                (key.split("|", 1) for key in data.files)))
+        frame[939:979, 837:877] = cv2.resize(feature, (40, 40))[:, :, None]
+        window.load_frame(frame)
+        window.commander.setCurrentIndex(next(i for i in range(1, window.commander.count())
+                                              if window.commander.itemData(i).canonical_en == "Nova"))
+        self.assertEqual(window.table.item(0, 2).text(), "Ghost Visor")
+        self.assertEqual(window.table.cellWidget(0, 3).value(), 45)
+        self.assertEqual(window.table.item(1, 2).text(), "")
+        self.assertEqual(window.table.cellWidget(1, 4).findText("Ghost Visor　45 秒"), -1)
+        window.commander.setCurrentIndex(0)
+        self.assertEqual(window.table.item(0, 2).text(), "")
+        self.assertFalse(window.dirty)
+
     def test_slots_and_geometry(self):
         frame = example_frame()
         for width, height in [(1920, 1080), (2560, 1440)]:
